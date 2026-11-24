@@ -1018,17 +1018,84 @@ PY
 }
 
 
+# A property whose value is the project's version (`<vauban.version>0.4.0-SNAPSHOT</vauban.version>`) is
+# not touched by versions:set: on the release branch it kept the SNAPSHOT, and Central rejected the bundle
+# ("Dependencies to SNAPSHOT versions not allowed", vidocq 0.4.0). A parent that applications inherit
+# (vidocq-runtime-parent) cannot write ${project.version} there: in the application it is the application's
+# version. So every property of a reactor pom whose value is exactly FROM becomes TO, at the release and at
+# the bump of main. Then no reactor pom may still name FROM outside a comment.
+reactor_version() {
+  python3 <<'PY'
+import re
+from pathlib import Path
+t = re.sub(r'<!--.*?-->', '', Path('pom.xml').read_text(encoding='utf-8'), flags=re.S)
+t = re.sub(r'<parent>.*?</parent>', '', t, count=1, flags=re.S)
+m = re.search(r'<version>\s*([^<\s]+)\s*</version>', t)
+print(m.group(1) if m else '')
+PY
+}
+
+align_version_properties() {
+  FROM_VERSION="$1" TO_VERSION="$2" python3 <<'PY' || die "a reactor pom still names $1 after the version change"
+import os, re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+old, new = os.environ['FROM_VERSION'], os.environ['TO_VERSION']
+poms, seen = [], set()
+def visit(pom):
+    pp = pom.resolve()
+    if pp in seen or not pom.exists(): return
+    seen.add(pp)
+    text = pom.read_text(encoding='utf-8')
+    m = re.search(r'<project\b[^>]*\bxmlns="([^"]+)"', text)
+    if not m: return
+    try: root = ET.fromstring(text)
+    except ET.ParseError: return
+    poms.append(pom)
+    ns = m.group(1)
+    for mods in root.iter(f'{{{ns}}}modules'):   # also the ones declared inside a <profile>
+        for mm in mods.findall(f'{{{ns}}}module'):
+            if (mm.text or '').strip(): visit(pom.parent / mm.text.strip() / 'pom.xml')
+visit(Path('pom.xml'))
+
+prop = re.compile(r'(<([A-Za-z_][\w.\-]*)>)\s*' + re.escape(old) + r'\s*(</\2>)')
+left = []
+for pom in poms:
+    text = pom.read_text(encoding='utf-8')
+    names = []
+    def in_block(b):
+        def one(x):
+            names.append(x.group(2))
+            return x.group(1) + new + x.group(3)
+        return prop.sub(one, b.group(0))
+    out = re.sub(r'<properties>.*?</properties>', in_block, text, flags=re.S)
+    if out != text:
+        pom.write_text(out, encoding='utf-8')
+        print(f"  {pom}: {', '.join(names)} {old} -> {new}")
+    bare = re.sub(r'<!--.*?-->', '', out, flags=re.S)
+    if re.search(r'>\s*' + re.escape(old) + r'\s*<', bare):
+        left.append(str(pom))
+for pom in left:
+    print(f"  {pom} still names {old}")
+raise SystemExit(1 if left else 0)
+PY
+}
+
 # Flip every reactor module to RELEASE_VERSION and commit on the release branch.
 # -DprocessAllModules=true is critical under Model 4.1: submodules whose
 # <parent> declares an implicit version (no <version> tag) are skipped by
 # versions:set without it.
 step_set_version_and_commit() {
   info "Setting reactor version to ${RELEASE_VERSION}"
+  local dev_version
+  dev_version="$(reactor_version)"
   mvn -B -ntp ${MVN_NET_FLAGS} versions:set \
       -DnewVersion="${RELEASE_VERSION}" \
       -DprocessAllModules=true \
       -DgenerateBackupPoms=false
   lock_internal_parents
+  [[ -n "$dev_version" ]] && align_version_properties "$dev_version" "$RELEASE_VERSION"
 
   if [[ -z "$(git status --porcelain)" ]]; then
     info "no POM changes — versions:set was a no-op"
@@ -1178,10 +1245,13 @@ step_tag_and_finalize() {
 
   info "Switching back to main to bump dev version"
   git checkout main
+  local main_version
+  main_version="$(reactor_version)"
   mvn -B -ntp ${MVN_NET_FLAGS} versions:set \
       -DnewVersion="${NEXT_DEV_VERSION}" \
       -DprocessAllModules=true \
       -DgenerateBackupPoms=false
+  [[ -n "$main_version" ]] && align_version_properties "$main_version" "$NEXT_DEV_VERSION"
 
   # versions:set never touches the <parent> reference, so without this the
   # root pom keeps pointing at the pre-release parent SNAPSHOT forever (a
