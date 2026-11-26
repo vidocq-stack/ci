@@ -60,6 +60,26 @@ the release again, delete the file in the pull request that prepares the release
 | `wait-timeout-seconds` | ❌ | `3600` | Max seconds to wait for Central propagation |
 | `wait-interval-seconds` | ❌ | `60` | Polling interval |
 | `java-setup` | ❌ | `true` | `false` skips the Temurin install and uses the JDK of the runner image (its `JAVA_HOME`). For a release that needs a JDK Temurin does not ship: `vidocq` runs on the `crac` runner (Azul Zulu CRaC, `jdk.crac`) with `release-profile: release,crac`, so the CRaC extension is built and published with the rest. |
+| `patch-modules` | ❌ | `''` | Multiline reactor folders: a [patch release](#patch-release-xyz). Empty → a full release from `main`. |
+
+## Patch release (x.y.Z)
+
+A full release (`x.y.0`) publishes every module of the reactor from `main`. A patch release publishes only the
+modules a fix changed, from the maintenance branch of its line, so it is faster and puts fewer artifacts on Central.
+The caller lists those modules in `patch-modules`, one reactor folder per line (the monorepo computes them with
+`.forgejo/scripts/patch-plan.py`), and dispatches from `maintenance/x.y` with `release-version: x.y.Z`, `Z > 0`.
+
+- The pre-check refuses `x.y.0`, another line, `main`, and a full release from a maintenance branch.
+- `patch-versions.py` gives each named module the new version and leaves every other one at the version of the
+  release that last changed it. A reference to a module of the reactor follows that module's version, whether it
+  was literal, `${project.version}` or a property holding it; such a property becomes the line's version. A named
+  folder that aggregates modules (a parent) is refused: a patch release publishes no parent.
+- The build and the deploy select the named modules (`-pl`); the others come from Maven Central. Their poms must be
+  published flattened (no parent, resolved versions): a module at `x.y.Z` must not take the versions of its
+  dependencies from a parent published at `x.y.0`, whose `${project.version}` would read `x.y.Z` in it.
+- No SNAPSHOT lock, no override, no next development version. The tag `vx.y.Z` is pushed and the maintenance branch
+  moves to the release commit, whose poms hold the versions the next patch starts from. `main`, the release.yml
+  refresh of the consumers and their dependency bumps are left alone.
 
 ## Example — `vidocq-parent` (no inter-project deps)
 

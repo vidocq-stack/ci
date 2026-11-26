@@ -37,6 +37,15 @@ inputs:
       is deployed.
     required: false
     default: ''
+  patch-modules:
+    description: |
+      Newline-separated reactor folders: a patch release (release-version x.y.Z with Z > 0), run on the branch
+      maintenance/x.y. Only these modules move to release-version, are built and are deployed; the others keep the
+      version of the release that last changed them and come from Maven Central. The tag is pushed and the
+      maintenance branch moves to the release commit; main, next-dev-version, overrides and the downstream steps
+      (release.yml refresh, consumer bumps) are left alone. Empty (default) → a full release from main.
+    required: false
+    default: ''
   central-username:
     description: 'Sonatype Central Portal username (secrets.CENTRAL_USERNAME)'
     required: true
@@ -158,6 +167,7 @@ runs:
         NEXT_DEV_VERSION:      ${{ inputs.next-dev-version }}
         OVERRIDES:             ${{ inputs.overrides }}
         EXCLUDED_MODULES:      ${{ inputs.excluded-modules }}
+        PATCH_MODULES:         ${{ inputs.patch-modules }}
         CENTRAL_USERNAME:      ${{ inputs.central-username }}
         CENTRAL_PASSWORD:      ${{ inputs.central-password }}
         GPG_PRIVATE_KEY:       ${{ inputs.gpg-private-key }}
@@ -183,7 +193,7 @@ runs:
     # time from repo1.maven.org) stay frozen to the previous release.
     # Skipped on dry-run (nothing was published, so nothing to propagate).
     - name: Trigger downstream release.yml refresh
-      if: success() && inputs.dry-run != 'true'
+      if: success() && inputs.dry-run != 'true' && inputs.patch-modules == ''
       uses: https://codefloe.com/Vidocq/ci/refresh-downstream-release-yml@bdcd808a9076918dcff7817000b5dcdf90288d17
       with:
         producer-slug: ${{ github.repository }}
@@ -195,7 +205,7 @@ runs:
     # the dependency graph that moves the property to the new dev SNAPSHOT. Never on a dry run
     # (the script also refuses it), and it never fails the job: the release is out by now.
     - name: Open consumer dependency-bump pull requests
-      if: success() && inputs.dry-run != 'true'
+      if: success() && inputs.dry-run != 'true' && inputs.patch-modules == ''
       shell: bash
       env:
         PRODUCER_SLUG:           ${{ github.repository }}

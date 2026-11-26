@@ -14,6 +14,13 @@
 #   AUTO_PUBLISH                   "true" → bundle auto-published on Central
 #
 # Optional env:
+#   PATCH_MODULES                  multiline reactor folders: a patch release (x.y.Z, Z > 0) run on the
+#                                  maintenance branch maintenance/x.y. Only these modules move to
+#                                  RELEASE_VERSION (patch-versions.py), are built and are deployed; the
+#                                  others keep the version of the release that last changed them and are
+#                                  taken from Maven Central. The tag is pushed and the maintenance branch
+#                                  moves to the release commit; main is not touched, NEXT_DEV_VERSION and
+#                                  OVERRIDES are not used.
 #   GIT_SIGNING_PRIVATE_KEY, GIT_SIGNING_PASSPHRASE, GIT_SIGNING_KEY_ID
 #                                  Dedicated key (separate from GPG_*) used to GPG-sign
 #                                  the release/bump commits pushed to main. Unset →
@@ -79,6 +86,32 @@ MVN_NET_FLAGS="-Daether.connector.connectTimeout=60000 -Daether.connector.reques
 # Globals filled by step_branch_create — consumed by later steps.
 RELEASE_BRANCH=""
 PRE_RELEASE_SHA=""
+# The branch the release starts from: main, or maintenance/x.y for a patch release.
+START_BRANCH="main"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# A patch release: PATCH_MODULES names the modules it publishes.
+is_patch() { [[ -n "${PATCH_MODULES//[[:space:]]/}" ]]; }
+
+# PATCH_MODULES, one folder per line (blanks and # comments dropped).
+_patch_folders() {
+  local line
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    printf '%s\n' "${line%/}"
+  done <<< "${PATCH_MODULES:-}"
+}
+
+# The -pl value of every Maven call: the patch modules, or the full reactor minus the exclusions.
+_selection_pl_args() {
+  if is_patch; then
+    _patch_folders | paste -sd, -
+  else
+    _build_excluded_pl_args
+  fi
+}
 
 require_env() {
   local v
@@ -244,6 +277,8 @@ PY
 
 step_precheck() {
   info "Pre-checks"
+  # A patch release has no next development version: the maintenance branch keeps the released ones.
+  if is_patch; then : "${NEXT_DEV_VERSION:=${RELEASE_VERSION:-}}"; fi
   require_env RELEASE_VERSION NEXT_DEV_VERSION \
               CENTRAL_USERNAME CENTRAL_PASSWORD \
               GPG_PRIVATE_KEY GPG_PASSPHRASE GPG_KEY_ID
@@ -283,7 +318,19 @@ step_precheck() {
 
   local branch dirty untracked tracked
   branch=$(git symbolic-ref --short HEAD)
-  [[ "$branch" == "main" ]] || die "branch is '$branch'; release must run on main"
+  if is_patch; then
+    [[ "$RELEASE_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] \
+      || die "a patch release needs a version x.y.Z, got '$RELEASE_VERSION'"
+    (( BASH_REMATCH[3] > 0 )) || die "a patch release is x.y.Z with Z > 0, got '$RELEASE_VERSION'; x.y.0 is a full release"
+    local line="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+    [[ "$branch" == "maintenance/${line}" ]] \
+      || die "branch is '$branch'; patch release ${RELEASE_VERSION} must run on maintenance/${line}"
+    START_BRANCH="$branch"
+    info "Patch release of $(_patch_folders | wc -l | tr -d ' ') module(s) from ${branch}:"
+    _patch_folders | sed 's/^/    /'
+  else
+    [[ "$branch" == "main" ]] || die "branch is '$branch'; release must run on main"
+  fi
 
   # Distinguish untracked (safe to remove — typically tooling leaks like .m2/,
   # .gradle/, .ci-action/) from modified-tracked (must NOT be auto-cleaned).
@@ -321,7 +368,9 @@ step_precheck() {
   fi
   local pl_args
   pl_args=$(_build_excluded_pl_args)
-  if [[ -n "$pl_args" ]]; then
+  if is_patch; then
+    info "Patch release: only the modules above are built and deployed"
+  elif [[ -n "$pl_args" ]]; then
     info "Excluded modules (deploy will skip): ${pl_args//,/ }"
   else
     info "No module exclusions — every reactor module will be deployed"
@@ -481,7 +530,7 @@ step_branch_create() {
     die "branch ${RELEASE_BRANCH} already exists on remote — release likely in flight or failed previously"
   fi
 
-  info "Creating ${RELEASE_BRANCH} off main (${PRE_RELEASE_SHA})"
+  info "Creating ${RELEASE_BRANCH} off ${START_BRANCH} (${PRE_RELEASE_SHA})"
   git checkout -b "${RELEASE_BRANCH}"
   ok "on branch ${RELEASE_BRANCH}"
 }
@@ -1087,15 +1136,23 @@ PY
 # <parent> declares an implicit version (no <version> tag) are skipped by
 # versions:set without it.
 step_set_version_and_commit() {
-  info "Setting reactor version to ${RELEASE_VERSION}"
-  local dev_version
-  dev_version="$(reactor_version)"
-  mvn -B -ntp ${MVN_NET_FLAGS} versions:set \
-      -DnewVersion="${RELEASE_VERSION}" \
-      -DprocessAllModules=true \
-      -DgenerateBackupPoms=false
-  lock_internal_parents
-  [[ -n "$dev_version" ]] && align_version_properties "$dev_version" "$RELEASE_VERSION"
+  if is_patch; then
+    info "Setting the patch modules to ${RELEASE_VERSION}, the others keep their version"
+    local -a folders
+    mapfile -t folders < <(_patch_folders)
+    python3 -I -B "${SCRIPT_DIR}/patch-versions.py" "${RELEASE_VERSION}" "${folders[@]}" \
+      || die "patch-versions.py refused the patch modules"
+  else
+    info "Setting reactor version to ${RELEASE_VERSION}"
+    local dev_version
+    dev_version="$(reactor_version)"
+    mvn -B -ntp ${MVN_NET_FLAGS} versions:set \
+        -DnewVersion="${RELEASE_VERSION}" \
+        -DprocessAllModules=true \
+        -DgenerateBackupPoms=false
+    lock_internal_parents
+    [[ -n "$dev_version" ]] && align_version_properties "$dev_version" "$RELEASE_VERSION"
+  fi
 
   if [[ -z "$(git status --porcelain)" ]]; then
     info "no POM changes — versions:set was a no-op"
@@ -1134,7 +1191,7 @@ step_validate_build() {
   log=$(mktemp)
   # Same selection as the deploy: a module kept out of the release (its dependencies need
   # not even be on Central, e.g. an external SNAPSHOT) is not built here either.
-  pl_args=$(_build_excluded_pl_args)
+  pl_args=$(_selection_pl_args)
   [[ -n "$pl_args" ]] && pl_flag="-pl ${pl_args}"
   set +e
   mvn -B -ntp ${MVN_NET_FLAGS} -P"${RELEASE_PROFILE}" clean install ${pl_flag} \
@@ -1150,7 +1207,8 @@ step_validate_build() {
     return 0
   fi
 
-  if grep -q 'Could not find artifact io.vidocq' "$log"; then
+  # A patch takes the modules it does not publish from Central: a missing one is a real error there.
+  if ! is_patch && grep -q 'Could not find artifact io.vidocq' "$log"; then
     info "↻ DAG reorder detected — falling back to module-by-module install"
     rm -f "$log"
     if _install_modules_in_declaration_order; then
@@ -1173,7 +1231,7 @@ step_validate_build() {
 step_deploy() {
   export GPG_TTY=$(tty || echo /dev/null)
   local pl_args
-  pl_args=$(_build_excluded_pl_args)
+  pl_args=$(_selection_pl_args)
   local pl_flag=""
   [[ -n "$pl_args" ]] && pl_flag="-pl ${pl_args}"
 
@@ -1210,9 +1268,9 @@ step_deploy() {
   set -e
   if [[ "$rc" != "0" ]]; then
     info "↻ deploy failed (rc=${rc}) — destroying release branch ${RELEASE_BRANCH} (local + remote)"
-    info "↻ main is untouched ; the Maven build log above is the only evidence kept"
-    # Switch off the branch so we can delete it. Use main as the safe parking spot.
-    git checkout main 2>/dev/null || true
+    info "↻ ${START_BRANCH} is untouched ; the Maven build log above is the only evidence kept"
+    # Switch off the branch so we can delete it. Use the start branch as the safe parking spot.
+    git checkout "${START_BRANCH}" 2>/dev/null || true
     git branch -D "${RELEASE_BRANCH}" 2>/dev/null && info "  - local branch deleted" || info "  - local branch not present (already gone)"
     if git push origin --delete "${RELEASE_BRANCH}" 2>&1; then
       info "  - remote branch deleted on origin"
@@ -1242,6 +1300,15 @@ step_tag_and_finalize() {
 
   info "Pushing tag v${RELEASE_VERSION}"
   git push origin "v${RELEASE_VERSION}"
+
+  if is_patch; then
+    # The maintenance branch moves to the release commit: its poms hold the versions just published, which
+    # the next patch release of the line starts from. main is not touched.
+    info "Moving ${START_BRANCH} to the release commit"
+    git push origin "HEAD:refs/heads/${START_BRANCH}"
+    ok "${START_BRANCH} at the versions of ${RELEASE_VERSION}; main untouched"
+    return 0
+  fi
 
   info "Switching back to main to bump dev version"
   git checkout main
@@ -1372,7 +1439,11 @@ step_wait_central() {
   fi
   info "Waiting for Maven Central propagation (timeout=${WAIT_TIMEOUT_SECONDS}s, interval=${WAIT_INTERVAL_SECONDS}s)"
   local coords pom_url deadline now
-  mapfile -t coords < <(list_deployable_coords | sort -u)
+  if is_patch; then
+    mapfile -t coords < <(_patch_coords | sort -u)
+  else
+    mapfile -t coords < <(list_deployable_coords | sort -u)
+  fi
   info "  Checking ${#coords[@]} deployable artifact(s) for version ${RELEASE_VERSION}"
 
   deadline=$(( $(date +%s) + WAIT_TIMEOUT_SECONDS ))
@@ -1497,6 +1568,24 @@ PY
   fi
 }
 
+# groupId:artifactId of each patch module, read from its pom (groupId inherited from its parent when absent).
+_patch_coords() {
+  local folder
+  while IFS= read -r folder; do
+    python3 -I - "$folder/pom.xml" <<'PY'
+import re, sys
+text = re.sub(r'<!--.*?-->', '', open(sys.argv[1], encoding='utf-8').read(), flags=re.S)
+parent = re.search(r'<parent>(.*?)</parent>', text, re.S)
+body = text[parent.end():] if parent else text
+head = re.split(r'<(?:properties|dependencyManagement|dependencies|build|profiles|modules)\b', body, maxsplit=1)[0]
+g = re.search(r'<groupId>\s*([^<\s]+)', head) or (parent and re.search(r'<groupId>\s*([^<\s]+)', parent.group(1)))
+a = re.search(r'<artifactId>\s*([^<\s]+)', head)
+if g and a:
+    print('%s:%s' % (g.group(1), a.group(1)))
+PY
+  done < <(_patch_folders)
+}
+
 # ---------------------------------------------------------------- main
 
 main() {
@@ -1506,8 +1595,11 @@ main() {
   step_import_git_signing_key
   step_reroute_ssh
   step_branch_create
-  step_auto_lock_same_line
-  step_apply_overrides
+  # A patch release starts from released versions: no SNAPSHOT to lock, no override to apply.
+  if ! is_patch; then
+    step_auto_lock_same_line
+    step_apply_overrides
+  fi
   step_failfast_scan
   step_set_version_and_commit
   step_validate_build
@@ -1516,10 +1608,13 @@ main() {
   step_wait_central
 
   if [[ "$DRY_RUN" == "true" ]]; then
-    ok "DRY-RUN ${RELEASE_VERSION} complete — no push, no upload, main untouched"
+    ok "DRY-RUN ${RELEASE_VERSION} complete — no push, no upload, ${START_BRANCH} untouched"
   else
     ok "Release ${RELEASE_VERSION} complete"
   fi
 }
 
-main "$@"
+# Sourced by its tests, run by action.yml.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

@@ -83,5 +83,7 @@ jobs:
           bash setup-maven/snapshot-repositories-test.sh
           bash release-maven/bump-consumers-test.sh
           bash release-maven/create-forgejo-release-test.sh
+          bash release-maven/release-patch-test.sh
+          python3 -I release-maven/patch-versions-test.py
           bash check-brick-versions/check-brick-versions-test.sh
           bash check-brick-versions/fetch-and-check-test.sh
