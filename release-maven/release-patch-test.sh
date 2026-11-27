@@ -69,6 +69,12 @@ expect_eq "every Maven call selects the patch modules" "brick/brick-core,ext/bri
 expect_eq "the coordinates of the patch modules, the groupId inherited when absent" \
   $'io.x.brick:brick-core\nio.x.ext:brick-extension' "$(_patch_coords)"
 
+PATCH_MODULES=$'.\nbrick/brick-core\n'
+expect_eq "the build root is selected as '.', with the other patch modules" ".,brick/brick-core" "$(_selection_pl_args)"
+expect_eq "the coordinates of the build root, polled on Central like any patch module" \
+  $'io.x:build\nio.x.brick:brick-core' "$(_patch_coords)"
+PATCH_MODULES=$'brick/brick-core\n# a comment\n\next/brick-extension/\n'
+
 git checkout -q -b maintenance/0.4
 RELEASE_VERSION=0.4.1
 check "a patch 0.4.1 runs from maintenance/0.4, without a next development version" 0 step_precheck

@@ -73,7 +73,10 @@ The caller lists those modules in `patch-modules`, one reactor folder per line (
 - `patch-versions.py` gives each named module the new version and leaves every other one at the version of the
   release that last changed it. A reference to a module of the reactor follows that module's version, whether it
   was literal, `${project.version}` or a property holding it; such a property becomes the line's version. A named
-  folder that aggregates modules (a parent) is refused: a patch release publishes no parent.
+  folder that aggregates modules (a parent) is refused: a patch release publishes no parent. The build root (`.`) is
+  the one aggregator a patch may name, for a file it carries for the whole release (the monorepo's aggregate SBOM,
+  attached to its root `vidocq-build`): it moves to `x.y.Z` alone, each pom whose parent it is names it at `x.y.Z`
+  and keeps its own version (written in it when it inherited the root's), so nothing below the root moves with it.
 - The build and the deploy select the named modules (`-pl`); the others come from Maven Central. Their poms must be
   published flattened (no parent, resolved versions): a module at `x.y.Z` must not take the versions of its
   dependencies from a parent published at `x.y.0`, whose `${project.version}` would read `x.y.Z` in it.

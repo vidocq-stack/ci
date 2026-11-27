@@ -140,6 +140,33 @@ class PatchVersionsTest(unittest.TestCase):
         self.assertIn("<artifactId>x-ext</artifactId><version>1.2.0</version>", bom)
         self.assertIn("<artifactId>x-bom</artifactId><version>1.2.2</version>", bom)
 
+    def test_the_build_root_moves_alone_and_its_children_keep_their_version(self):
+        self.patch("1.2.1", ".", "parent/core")
+
+        root, parent = self.read("."), self.read("parent")
+        self.assertNamed("build", "1.2.1", root)
+        self.assertIn("<artifactId>build</artifactId><version>1.2.1</version></parent>", parent,
+                      "a child names the root at the version it now has")
+        self.assertRegex(parent, r"</parent>\s*<artifactId>x-parent</artifactId>\n\s*<version>1\.2\.0</version>",
+                         "a child that inherited the root's version keeps it, written as its own")
+        self.assertIn("<artifactId>x-parent</artifactId><version>1.2.0</version></parent>", self.read("parent/api"))
+        self.assertIn("<x.version>1.2.0</x.version>", parent, "the line's version is not the root's new one")
+        self.assertNamed("x-core", "1.2.1", self.read("parent/core"))
+        self.assertNotRegex(self.read("parent/api"), r"<artifactId>x-api</artifactId>\s*<version>")
+
+    def test_the_build_root_in_a_second_patch_keeps_the_version_of_the_line(self):
+        self.patch("1.2.1", ".", "bom")
+        self.write("parent", self.read("parent").replace(
+            "<jakarta.version>", "<y.version>${project.version}</y.version><jakarta.version>"))
+        self.patch("1.2.2", ".", "bom")
+
+        parent = self.read("parent")
+        self.assertNamed("build", "1.2.2", self.read("."))
+        self.assertIn("<artifactId>build</artifactId><version>1.2.2</version></parent>", parent)
+        self.assertEqual(1, len(re.findall(r"</parent>\s*<artifactId>x-parent</artifactId>\n\s*<version>1\.2\.0</version>",
+                                           parent)), "the child's own version is written once")
+        self.assertIn("<y.version>1.2.0</y.version>", parent)
+
     def test_a_parent_or_an_unknown_folder_stops_before_anything_is_written(self):
         before = {f: self.read(f) for f in (".", "parent", "parent/core", "bom")}
         for folders in (["parent"], ["nowhere"], []):

@@ -13,6 +13,11 @@ of a maintenance branch holds modules at different versions. Every pom.xml of th
   - a <parent> is left alone: a parent is never part of a patch release.
 The modules of the patch are published with a flattened pom, so no published pom refers to a parent of the line.
 A named folder that is not a module, or that aggregates modules, stops the script before it writes anything.
+
+One aggregator may be named: the build root ("."), for what it carries itself (a release-wide file such as the
+aggregate SBOM of the monorepo), never as a parent. It moves to the new version alone: each pom whose <parent> is the
+root names it at the new version, and keeps the version it had, written as its own when it inherited the root's. So
+nothing below the root moves with it, and the line's version (above) is the one the root's children carry.
 """
 import pathlib
 import re
@@ -60,13 +65,20 @@ def own(text):
     return a.group(1), (v.group(1) if v else None), start + a.end(), parent_version
 
 
+def parent_artifact(text):
+    """The artifactId of the <parent> of text, or None."""
+    parent = re.search(r"<parent>.*?</parent>", strip_comments(text), re.S)
+    a = ARTIFACT.search(parent.group(0)) if parent else None
+    return a.group(1) if a else None
+
+
 def aggregates(text):
     return re.search(r"<modules>\s*<module>", strip_comments(text)) is not None
 
 
 def plan(root, version, folders):
     """artifactId -> (folder, current version), the set of artifactIds of the patch, the line's version."""
-    current, by_folder = {}, {}
+    current, by_folder, parents = {}, {}, {}
     for pom in poms(root):
         text = pom.read_text(encoding="utf-8")
         artifact, own_version, _, parent_version = own(text)
@@ -75,6 +87,7 @@ def plan(root, version, folders):
         folder = pom.parent.relative_to(root).as_posix() or "."
         current[artifact] = (folder, own_version or parent_version)
         by_folder[folder] = (artifact, text)
+        parents[artifact] = parent_artifact(text)
     patch = set()
     for folder in folders:
         folder = folder.strip().rstrip("/")
@@ -83,13 +96,16 @@ def plan(root, version, folders):
         if folder not in by_folder:
             sys.exit("patch-versions: %s is not a module of this reactor" % folder)
         artifact, text = by_folder[folder]
-        if aggregates(text):
+        if aggregates(text) and folder != ".":
             sys.exit("patch-versions: %s aggregates modules; a patch release publishes no parent" % folder)
         patch.add(artifact)
     if not patch:
         sys.exit("patch-versions: no module named")
-    line = current.get(own((root / "pom.xml").read_text(encoding="utf-8"))[0], (None, None))[1]
-    return current, patch, line
+    build_root = by_folder.get(".", (None, None))[0]
+    children = sorted(a for a, p in parents.items() if p is not None and p == build_root)
+    # The root's children carry the line's version, the root's own until a patch moved the root alone.
+    line = current[children[0]][1] if children else current.get(build_root, (None, None))[1]
+    return current, patch, line, build_root
 
 
 OPENING = re.compile(r"<(%s)>" % "|".join(REFERENCES))
@@ -109,7 +125,23 @@ def target_version(artifact, raw, version, current, patch):
     return None  # a literal, or a property of its own (${jakarta.version}, ...): not a reactor version
 
 
-def rewrite(text, version, current, patch, line, is_patch_module):
+def follow_root(out, version, current, build_root):
+    """out with its <parent>, the build root, at version, and its own version written when it inherited the root's."""
+    clean = strip_comments(out)
+    parent = re.search(r"<parent>.*?</parent>", clean, re.S)
+    v = VERSION.search(parent.group(0))
+    if v is None or v.group(1) == version:
+        return out, 0
+    artifact, own_version, end, _ = own(out)
+    if own_version is None:
+        line_start = out.rfind("\n", 0, end) + 1
+        indent = re.match(r"\s*", out[line_start:]).group(0)
+        out = out[:end] + "\n%s<version>%s</version>" % (indent, current[artifact][1]) + out[end:]
+    start = parent.start() + v.start(1)
+    return out[:start] + version + out[parent.start() + v.end(1):], 1
+
+
+def rewrite(text, version, current, patch, line, is_patch_module, build_root=None):
     changes = 0
     clean = strip_comments(text)
     edits = []
@@ -142,6 +174,9 @@ def rewrite(text, version, current, patch, line, is_patch_module):
             indent = re.match(r"\s*", out[line_start:]).group(0)
             out = out[:end] + "\n%s<version>%s</version>" % (indent, version) + out[end:]
         changes += 1
+    if build_root in patch and parent_artifact(out) == build_root:
+        out, n = follow_root(out, version, current, build_root)
+        changes += n
     return out, changes
 
 
@@ -154,7 +189,7 @@ def main(argv):
         return 2
     version, folders = argv[1], argv[2:]
     root = pathlib.Path(".")
-    current, patch, line = plan(root, version, folders)
+    current, patch, line, build_root = plan(root, version, folders)
     for pom in poms(root):
         GLOBAL_PROPERTIES.update(PROPERTY_DEF.findall(pom.read_text(encoding="utf-8")))
     GLOBAL_PROPERTIES.discard("project.version")
@@ -162,7 +197,7 @@ def main(argv):
     for pom in poms(root):
         text = pom.read_text(encoding="utf-8")
         artifact = own(text)[0]
-        out, changes = rewrite(text, version, current, patch, line, artifact in patch)
+        out, changes = rewrite(text, version, current, patch, line, artifact in patch, build_root)
         if out != text:
             pom.write_text(out, encoding="utf-8")
             total += changes
