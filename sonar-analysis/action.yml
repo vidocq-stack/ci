@@ -23,6 +23,13 @@ inputs:
   maven-args:
     description: "Maven arguments of the build, run before the security scans and the analysis. The build must write the JaCoCo XML reports for coverage (the quality profile of vidocq-parent does) and install the modules into the job's local repository, so that the separate analysis run resolves them. Test failures do not stop the analysis: the pull request validation is the test gate, and JaCoCo instrumentation slows timing-sensitive tests down. Add the repository's errorprone profile (-Pquality,errorprone) and Error Prone's warnings become external issues."
     default: '-B -ntp -Pquality -Dmaven.test.failure.ignore=true install'
+  errorprone-severity:
+    description: >
+      Severity of the Error Prone findings in SonarQube, when maven-args runs the errorprone profile: BLOCKER, HIGH,
+      MEDIUM (default), LOW or INFO. The quality-gate conditions on new issues by severity (new_software_quality_*_issues)
+      count BLOCKER to LOW; INFO issues stay visible on the server without failing the gate, for a repository that
+      imports Error Prone's findings before it has cleaned them up. An unknown value imports none, with a warning.
+    default: 'MEDIUM'
   analysis-args:
     description: 'Maven arguments of the analysis run, which works on what the build left in target/: the same profiles, no lifecycle phase'
     default: '-B -ntp -Pquality'
@@ -130,6 +137,7 @@ runs:
         CYCLONEDX_VERSION: ${{ inputs.cyclonedx-version }}
         SECURITY_SCANS: ${{ inputs.security-scans }}
         INFER: ${{ inputs.infer }}
+        ERRORPRONE_SEVERITY: ${{ inputs.errorprone-severity }}
         TARGETED_TESTS: ${{ inputs.targeted-tests }}
         ACTION_PATH: ${{ github.action_path }}
         SCANNER_VERSION: ${{ inputs.scanner-version }}
@@ -195,6 +203,7 @@ runs:
           exit 0
         fi
         reports=()
+        generic=()
         # 2. Security scans: their reports become external issues; they never stop the analysis. The script names the
         #    scans without a result in SONAR_SCANS_NOT_RUN, for the quality-gate step.
         if [ "${SECURITY_SCANS}" = "true" ]; then
@@ -207,21 +216,10 @@ runs:
         fi
         # 3. Error Prone, when the build ran it (a repository's errorprone profile in maven-args, in
         #    report mode): its warnings become external issues too, minus the modules SonarQube
-        #    does not analyse. Through the generic format, as reliability issues: a SARIF import
-        #    would count each of them as a vulnerability.
-        generic=()
-        ep="${RUNNER_TEMP:-/tmp}/vidocq-errorprone"
-        mkdir -p "${ep}"
-        if ! found=$(python3 "${ACTION_PATH}/errorprone-sarif.py" "${build_log}" "${ep}/raw.sarif"); then
-          echo "::warning::Cannot read the Error Prone findings of the build log."
-        elif [ "${found}" -gt 0 ]; then
-          if python3 "${ACTION_PATH}/normalize-sarif.py" "${GITHUB_WORKSPACE:-$PWD}" "${ep}/raw.sarif" "${ep}/error-prone.sarif" error-prone > /dev/null \
-              && kept=$(python3 "${ACTION_PATH}/sarif-to-generic.py" "${ep}/error-prone.sarif" "${ep}/error-prone.json" "${GITHUB_WORKSPACE:-$PWD}" error-prone RELIABILITY MEDIUM LOGICAL); then
-            echo "Error Prone: ${kept} finding(s)"
-            if [ "${kept}" -gt 0 ]; then generic+=("${ep}/error-prone.json"); fi
-          else
-            echo "::warning::Cannot convert the Error Prone report."
-          fi
+        #    does not analyse. Through the generic format, as reliability issues of the severity
+        #    errorprone-severity: a SARIF import would count each of them as a vulnerability.
+        if ep_report=$(bash "${ACTION_PATH}/errorprone.sh" "${build_log}" "${ERRORPRONE_SEVERITY}"); then
+          if [ -n "${ep_report}" ]; then generic+=("${ep_report}"); fi
         fi
         # 4. Infer's RacerD, when the repository asks for it: data races, as reliability issues of high
         #    severity, through the generic format too. The script ends with another status than 0 when

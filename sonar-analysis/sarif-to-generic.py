@@ -5,7 +5,9 @@ Usage: sarif-to-generic.py <in.sarif> <out.json> <repository-root> <engine-id> <
 SonarQube imports every SARIF result as a vulnerability. That suits the security scans, not a code
 checker: Error Prone's bug patterns or Infer's data races would show as 147 vulnerabilities. The
 generic format says what the issues are instead: one software quality (RELIABILITY, MAINTAINABILITY,
-SECURITY) and its severity (LOW, MEDIUM, HIGH) for every rule of the report. Issues are kept at line
+SECURITY) and its severity (INFO, LOW, MEDIUM, HIGH, BLOCKER) for every rule of the report.
+INFO keeps an issue visible without failing a quality gate whose conditions count new issues of
+severity LOW and above (the MQR conditions new_software_quality_*_issues). Issues are kept at line
 level: the format counts columns from 0, SARIF from 1, and a column past the line would lose the issue.
 The paths become absolute: SonarQube imports a generic report module by module, each module resolving
 a relative path against its own directory, so a path relative to the repository matches no module.
@@ -17,6 +19,8 @@ import os
 import sys
 
 src, dst, root, engine, quality, severity, attribute = sys.argv[1:8]
+if severity not in ("INFO", "LOW", "MEDIUM", "HIGH", "BLOCKER"):
+    sys.exit("sarif-to-generic.py: unknown severity %r (INFO, LOW, MEDIUM, HIGH or BLOCKER)" % severity)
 root = os.path.realpath(root)
 with open(src, encoding="utf-8") as fh:
     sarif = json.load(fh)
