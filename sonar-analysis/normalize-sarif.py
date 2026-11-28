@@ -15,6 +15,9 @@ Usage: normalize-sarif.py <repository-root> <in.sarif> <out.sarif> <tool>
   The reactor is read from the root pom.xml: its modules plus those of its quality profile, the
   one the analysis build activates.
 - Results outside the repository are dropped too.
+- Results the source suppresses are dropped: OpenGrep reports a finding under a nosemgrep comment
+  with a suppression of kind inSource, and SonarQube's import ignores suppressions, so the
+  comment would not silence the finding. A suppression with the status rejected does not count.
 
 Prints the number of results kept.
 """
@@ -133,6 +136,10 @@ def keep_location(location):
 with open(src, encoding="utf-8") as fh:
     sarif = json.load(fh)
 
+def suppressed(result):
+    return any((s or {}).get("status", "accepted") != "rejected" for s in result.get("suppressions", []) or [])
+
+
 kept = 0
 for run in sarif.get("runs", []):
     run.pop("originalUriBaseIds", None)
@@ -141,6 +148,8 @@ for run in sarif.get("runs", []):
             rule["id"] = rule_id(rule["id"])
     results = []
     for result in run.get("results", []) or []:
+        if suppressed(result):
+            continue
         result["ruleId"] = rule_id(result.get("ruleId"))
         locations = [loc for loc in result.get("locations", []) or [] if keep_location(loc)]
         if locations:
