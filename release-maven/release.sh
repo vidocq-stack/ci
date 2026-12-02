@@ -1425,6 +1425,28 @@ walk(Path('pom.xml'), False)
 PY
 }
 
+# The coordinates of the bundles central-publishing uploaded (target/central-publishing/*.zip, left by step_deploy):
+# one per POM at RELEASE_VERSION, exactly what Central is about to serve. Empty when there is no bundle. A full
+# release waits on these rather than on list_deployable_coords, which guesses from maven.deploy.skip: a root that
+# sets it to a property (Vidocq/vidocq: ${vidocq.aggregator.deploy.skip}) reads as deployed, and 0.5.0 waited an
+# hour for nine grouping POMs no bundle held.
+_bundle_coords() {
+  python3 - "$RELEASE_VERSION" <<'PY2'
+import os, sys, zipfile
+version = sys.argv[1]
+for top, dirs, files in os.walk('.'):
+    dirs[:] = sorted(d for d in dirs if d not in ('.git', 'node_modules'))
+    if os.path.basename(top) != 'central-publishing' or os.path.basename(os.path.dirname(top)) != 'target':
+        continue
+    for name in sorted(f for f in files if f.endswith('.zip')):
+        with zipfile.ZipFile(os.path.join(top, name)) as bundle:
+            for entry in bundle.namelist():
+                parts = entry.split('/')
+                if len(parts) >= 4 and parts[-2] == version and parts[-1] == f'{parts[-3]}-{version}.pom':
+                    print(f"{'.'.join(parts[:-3])}:{parts[-3]}")
+PY2
+}
+
 step_wait_central() {
   if [[ "$DRY_RUN" == "true" ]]; then
     info "DRY-RUN: skipping wait-for-Central (nothing was uploaded)"
@@ -1442,7 +1464,11 @@ step_wait_central() {
   if is_patch; then
     mapfile -t coords < <(_patch_coords | sort -u)
   else
-    mapfile -t coords < <(list_deployable_coords | sort -u)
+    mapfile -t coords < <(_bundle_coords | sort -u)
+    if (( ${#coords[@]} == 0 )); then
+      info "  no central-publishing bundle found; falling back to the reactor's deployable modules"
+      mapfile -t coords < <(list_deployable_coords | sort -u)
+    fi
   fi
   info "  Checking ${#coords[@]} deployable artifact(s) for version ${RELEASE_VERSION}"
 
