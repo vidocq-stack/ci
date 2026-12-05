@@ -43,6 +43,21 @@ inputs:
       branch is brought up to date and every commit re-signed, but the PR
       is left open for a human (or a later /merge) to merge it.
     default: 'true'
+  merge-mode:
+    description: >-
+      fast-forward (default): rebase, re-sign, push the pull request, and have the forge fast-forward it once its
+      required checks are green. push: the bot pushes the validated head to the base branch itself, rebased and
+      re-signed when the base moved, without validating it again unless overlap-check says the base commits touch
+      what the pull request builds (merge-bot/push-mode.sh). The bot account must be allowed to push to the
+      base branch, and the repository must allow the merge style manually-merged.
+    default: 'fast-forward'
+  overlap-check:
+    description: >-
+      push mode: path, in the repository, of a script read from the base branch and run as
+      <script> <validated base> <new base> <validated head>: exit 0 when the base commits since the validation
+      do not touch what the pull request builds, 1 when they do (its output says what). Empty: any base commit
+      counts as touching it.
+    default: ''
   checks-timeout-minutes:
     description: >-
       No longer used: the bot does not wait for the checks any more, it
@@ -67,6 +82,8 @@ runs:
         BOT_EMAIL: ${{ inputs.bot-email }}
         MERGE_AFTER_REBASE: ${{ inputs.merge }}
         CHECKS_TIMEOUT_MINUTES: ${{ inputs.checks-timeout-minutes }}
+        MERGE_MODE: ${{ inputs.merge-mode }}
+        OVERLAP_CHECK: ${{ inputs.overlap-check }}
         # What actually triggered this run. The calling workflow gates on it
         # too, but that workflow is copied into every consumer repository and
         # drifts; this action is resolved from @main, so the guard in merge.sh

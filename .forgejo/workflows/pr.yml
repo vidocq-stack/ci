@@ -79,6 +79,7 @@ jobs:
           bash merge-bot/checks-timeout-test.sh
           bash merge-bot/refusal-test.sh
           bash merge-bot/schedule-test.sh
+          bash merge-bot/push-test.sh
           bash pr-validate-gate/gate-test.sh
           bash scripts/train-merge-test.sh
           bash setup-maven/install-maven-test.sh

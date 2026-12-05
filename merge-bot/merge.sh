@@ -21,6 +21,9 @@
 #   TRIGGER_EVENT, TRIGGER_COMMENTER, TRIGGER_COMMENT — what set this run off
 #   TRIGGER_BOT_LOGIN — the bot's own account (default vidocq-ci-bot)
 #   CHECKS_TIMEOUT_MINUTES — no longer used (the bot does not wait); still validated, 1 to 80
+#   MERGE_MODE — fast-forward (default: the forge fast-forwards the rebased head once its checks are green) or
+#                push (push-mode.sh: the bot pushes the validated head to the base branch itself)
+#   OVERLAP_CHECK, MERGE_QUEUE_LABEL — push mode only (push-mode.sh)
 #   MERGE_BOT_REASON_FILE — optional: every refusal is also written there, for the failure comment
 #
 # Assumes the calling workflow already ran actions/checkout@v4 with
@@ -54,6 +57,9 @@ checks_timeout_minutes="${CHECKS_TIMEOUT_MINUTES-60}"
 [[ "$checks_timeout_minutes" =~ ^[1-9][0-9]?$ ]] && (( checks_timeout_minutes <= 80 )) \
   || die "CHECKS_TIMEOUT_MINUTES must be a whole number of minutes from 1 to 80 (got '${checks_timeout_minutes}')"
 
+merge_mode="${MERGE_MODE:-fast-forward}"
+[[ "$merge_mode" == "fast-forward" || "$merge_mode" == "push" ]] \
+  || die "MERGE_MODE must be fast-forward or push (got '${merge_mode}')"
 # ---------------------------------------------------------------- 0. is this trigger real?
 #
 # `/rebase` used to merge the pull request. The rebase-only run ends by posting
@@ -72,6 +78,12 @@ if [[ "${TRIGGER_EVENT:-}" == "issue_comment" ]]; then
     /merge*|/rebase*) ;;
     *) die "a trigger is the first thing in a comment; this one only mentions one in passing" ;;
   esac
+fi
+# The end of a pr-validate run calls the bot in push mode, to merge a pull request queued by /merge
+# (push-mode.sh merges only one that carries the queue label). No other mode acts on that event.
+if [[ "${TRIGGER_EVENT:-}" == "pull_request" ]]; then
+  [[ "$merge_mode" == "push" && "${MERGE_AFTER_REBASE:-true}" == "true" ]] \
+    || die "a pull_request event only merges a queued pull request, in push mode"
 fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -165,6 +177,12 @@ git config gpg.program "$wrapper"
 git config commit.gpgsign true
 git config user.signingkey "$GIT_SIGNING_KEY_ID"
 
+# ---------------------------------------------------------------- push mode
+if [[ "$merge_mode" == "push" && "${MERGE_AFTER_REBASE:-true}" == "true" ]]; then
+  # shellcheck source=push-mode.sh
+  . "${HERE}/push-mode.sh"
+  push_merge   # exits
+fi
 # ---------------------------------------------------------------- 3. rebase + re-sign
 
 info "Fetching ${base_ref} and ${head_ref}"
