@@ -191,24 +191,24 @@ info "Fetching ${base_ref} and ${head_ref}"
 timeout 300 git fetch origin "$base_ref" "$head_ref"
 git checkout -B "$head_ref" "origin/${head_ref}"
 
-# Idempotence short-circuit: if the branch is already rebased onto base and
-# every commit ahead already carries a valid signature, keep the existing SHA.
+# Idempotence short-circuit: a branch already rebased onto base keeps its SHA.
 # Rewriting it (rebase --exec amend) would change the committer date, produce
 # a new head, retrigger every required check and throw away the green ones —
 # turning each retried /merge into a fresh race against the checks budget.
+# Its signatures are not checked here: the runner's keyring holds the bot's key
+# only, so a contributor's commit never verified and an up-to-date pull request
+# was always re-signed, and its first /merge refused while the new checks ran
+# (vidocq-workspace#57, 2026-12-05). The pull request's gpg-check verifies them
+# against the registered contributor keys, and the base branch's
+# require_signed_commits refuses an unsigned one.
 already_ok=false
-if git merge-base --is-ancestor "origin/${base_ref}" HEAD; then
-  commits=$(git rev-list "origin/${base_ref}..HEAD")
-  if [[ -n "$commits" ]]; then
-    already_ok=true
-    for sha in $commits; do
-      git verify-commit "$sha" >/dev/null 2>&1 || { already_ok=false; break; }
-    done
-  fi
+if git merge-base --is-ancestor "origin/${base_ref}" HEAD \
+    && [[ -n "$(git rev-list "origin/${base_ref}..HEAD")" ]]; then
+  already_ok=true
 fi
 
 if [[ "$already_ok" == "true" ]]; then
-  ok "${head_ref} is already rebased onto ${base_ref} and fully signed — keeping existing head (checks already run against it)"
+  ok "${head_ref} is already rebased onto ${base_ref} — keeping existing head (checks already run against it)"
 else
   info "Rebasing ${head_ref} onto origin/${base_ref} (re-signing every replayed commit)"
   GIT_SEQUENCE_EDITOR=true git rebase --exec 'git commit --amend --no-edit -S' "origin/${base_ref}" \

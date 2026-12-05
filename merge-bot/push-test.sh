@@ -235,6 +235,19 @@ forge success
 check "pull_request event outside push mode: refused" "1" "$(run TRIGGER_EVENT=pull_request MERGE_MODE=fast-forward)"
 check "MERGE_MODE must be known" "1" "$(run MERGE_MODE=squash)"
 
+# ----------------------------------------------------------------------------- the default mode keeps an up-to-date head
+# The runner's keyring holds the bot's key only: a contributor's commit never verifies there. An up-to-date pull
+# request is still merged as it is, not re-signed (which pushed a new head and refused the first /merge while its
+# new checks ran, vidocq-workspace#57).
+setup
+git_dev checkout -q feature && printf 'u\n' > "$TMP/dev/web/U.java" && git_dev add web/U.java \
+  && git_dev -c commit.gpgsign=false commit -q -m "a commit the runner cannot verify" && git_dev push -q origin feature
+forge success '[]' '{"POST '"$R"'/pulls/7/merge": {"status": 200, "body": {}}}'
+validated=$(head_of feature)
+check "default mode, up to date, a commit the runner cannot verify: merged" "0" "$(run MERGE_MODE=fast-forward)"
+check "the pull request's branch was not rewritten" "$validated" "$(head_of feature)"
+contains "the forge fast-forwards that very head" "\"head_commit_id\": \"$validated\"" "$(writes)"
+
 echo
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed"
