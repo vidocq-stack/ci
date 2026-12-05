@@ -126,7 +126,7 @@ jobs:
 
       # Named in full rather than `./merge-bot`: the checkout above is the
       # calling repository, not this one.
-      - uses: https://codefloe.com/Vidocq/ci/merge-bot@2ff3240c24fbf8852ee16a6a7f246e61e7906c9f
+      - uses: https://codefloe.com/Vidocq/ci/merge-bot@7e2dc826f959c293294f20e2ce8d347d38b8e2d2
         with:
           pr-number: ${{ steps.ctx.outputs.pr-number }}
           repo: ${{ github.repository }}
