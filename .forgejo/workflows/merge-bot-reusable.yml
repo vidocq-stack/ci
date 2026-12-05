@@ -26,6 +26,16 @@ on:
         required: false
         default: 'true'
         type: string
+      merge-mode:
+        description: "fast-forward (default) or push: see merge-bot/action.yml"
+        required: false
+        default: 'fast-forward'
+        type: string
+      overlap-check:
+        description: 'push mode: the overlap script of the repository (merge-bot/action.yml)'
+        required: false
+        default: ''
+        type: string
       checks-timeout-minutes:
         description: 'No longer used (the bot schedules the merge instead of waiting); accepted for existing callers, 1 to 80'
         required: false
@@ -55,8 +65,11 @@ jobs:
     # merge mode and merged six pull requests that had only been asked to
     # rebase. `startsWith` also stops a human from merging a PR by writing
     # "I'll /merge once CI is green".
+    # A pull_request event is the end of a pr-validate run calling the bot in push mode, for a pull request
+    # queued by /merge (merge-bot/push-mode.sh merges only one carrying the queue label).
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && inputs.merge-mode == 'push' && inputs.pr-number != '') ||
       (github.event.issue.pull_request != null &&
        github.event.comment.user.login != 'vidocq-ci-bot' &&
        (startsWith(github.event.comment.body, '/merge') || startsWith(github.event.comment.body, '/rebase')))
@@ -70,9 +83,11 @@ jobs:
         id: ctx
         run: |
           set -euo pipefail
-          echo "pr-number=${{ inputs.pr-number || github.event.issue.number }}" >> "$GITHUB_OUTPUT"
+          echo "pr-number=${{ inputs.pr-number || github.event.issue.number || github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
           echo "actor=${{ github.event_name == 'workflow_dispatch' && github.actor || github.event.comment.user.login }}" >> "$GITHUB_OUTPUT"
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            echo "merge=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             echo "merge=${{ inputs.merge }}" >> "$GITHUB_OUTPUT"
           elif [[ "${{ startsWith(github.event.comment.body, '/rebase') }}" == "true" ]]; then
             # Matched the same way as the gate above: a comment opening with
@@ -111,7 +126,7 @@ jobs:
 
       # Named in full rather than `./merge-bot`: the checkout above is the
       # calling repository, not this one.
-      - uses: https://codefloe.com/Vidocq/ci/merge-bot@bdcd808a9076918dcff7817000b5dcdf90288d17
+      - uses: https://codefloe.com/Vidocq/ci/merge-bot@2ff3240c24fbf8852ee16a6a7f246e61e7906c9f
         with:
           pr-number: ${{ steps.ctx.outputs.pr-number }}
           repo: ${{ github.repository }}
@@ -121,6 +136,8 @@ jobs:
           git-signing-key-id: ${{ secrets.CI_BOT_GPG_KEY_ID }}
           merge: ${{ steps.ctx.outputs.merge }}
           checks-timeout-minutes: ${{ inputs.checks-timeout-minutes || '60' }}
+          merge-mode: ${{ inputs.merge-mode || 'fast-forward' }}
+          overlap-check: ${{ inputs.overlap-check }}
 
       - name: Comment on success (rebase-only)
         if: success() && github.event_name == 'issue_comment' && steps.ctx.outputs.merge == 'false'
@@ -135,7 +152,7 @@ jobs:
       # (Vidocq/vidocq#285); the generic message otherwise. The reason never starts the comment, so it can
       # never read as a trigger.
       - name: Comment on failure
-        if: failure() && github.event_name == 'issue_comment'
+        if: failure() && (github.event_name == 'issue_comment' || github.event_name == 'pull_request')
         env:
           BOT_TOKEN: ${{ secrets.VIDOCQ_BOT_TOKEN }}
           REASON_FILE: ${{ runner.temp }}/merge-bot-reason
@@ -147,7 +164,9 @@ jobs:
           except OSError:
               reason = ""
           text = "❌ merge-bot failed: " + reason if reason else "❌ merge-bot failed — see the Actions run log for details."
+          # Ends a merge queued in push mode (merge-bot/push.py): a refused pull request is not merged later.
+          text += "\n\n<!-- merge-bot-queue: none -->"
           print(json.dumps({"body": text}))' "$REASON_FILE")
           curl -fsS -X POST -H "Authorization: token $BOT_TOKEN" -H "Content-Type: application/json" \
             -d "$body" \
-            "https://codefloe.com/api/v1/repos/${{ github.repository }}/issues/${{ github.event.issue.number }}/comments"
+            "https://codefloe.com/api/v1/repos/${{ github.repository }}/issues/${{ steps.ctx.outputs.pr-number }}/comments"
