@@ -24,7 +24,7 @@ the Portainer API.
 | `PORTAINER_URL` | (required) | Portainer instance of the host; organisation variable `PORTAINER_MACUNTU_URL` |
 | `PORTAINER_TOKEN` | (required) | Access token of a Portainer user allowed to stop, start and create containers; organisation secret `PORTAINER_MACUNTU_TOKEN` |
 | `PORTAINER_ENDPOINT` | the only environment | Portainer environment id |
-| `BENCH_RUNNERS` | `CodefloeRunnerMontreuil01,CodefloeRunnerMontreuil02` | CI runners to stop; each has a `<name>-dind` companion |
+| `BENCH_RUNNERS` | `CodefloeRunnerMontreuil01,CodefloeRunnerMontreuil02,CodefloeFuzzRunner` | CI and fuzzing runners to stop; each has a `<name>-dind` companion |
 | `BENCH_RUNNER` | none | The bench runner (`BenchMontreuil01`, label `vidocq-bench`), running only inside the window |
 | `BENCH_GRACE` | `3600` | Seconds a runner gets to finish its jobs once asked to stop |
 | `BENCH_POLL` | `5` | Seconds between two looks at a container that is still draining (see below) |

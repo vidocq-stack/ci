@@ -86,7 +86,7 @@ calls() { grep -E "^(POST|DELETE) .*containers/Codefloe" "$TMP/calls.log" | sed 
 
 out=$(window open)
 check "open stops each runner with its grace, then its Docker-in-Docker container" \
-  "POST CodefloeRunnerMontreuil01/stop?t=3600|POST CodefloeRunnerMontreuil01-dind/stop?t=60|POST CodefloeRunnerMontreuil02/stop?t=3600|POST CodefloeRunnerMontreuil02-dind/stop?t=60" \
+  "POST CodefloeRunnerMontreuil01/stop?t=3600|POST CodefloeRunnerMontreuil01-dind/stop?t=60|POST CodefloeRunnerMontreuil02/stop?t=3600|POST CodefloeRunnerMontreuil02-dind/stop?t=60|POST CodefloeFuzzRunner/stop?t=3600|POST CodefloeFuzzRunner-dind/stop?t=60" \
   "$(calls | paste -sd'|' -)"
 check "open records the CPU settings it found" \
   '{"governor": "powersave", "no_turbo": "0"}' "$(cat "$TMP/bench-window.json")"
@@ -105,7 +105,7 @@ out=$(window close)
 check "close restores the recorded CPU settings" \
   "CPU settings restored: governor schedutil, no_turbo 0" "$(echo "$out" | grep restored)"
 check "close starts each Docker-in-Docker container, then its runner (a 304 is fine)" \
-  "POST CodefloeRunnerMontreuil01-dind/restart?t=0|POST CodefloeRunnerMontreuil01/restart?t=0|POST CodefloeRunnerMontreuil02-dind/restart?t=0|POST CodefloeRunnerMontreuil02/restart?t=0" \
+  "POST CodefloeRunnerMontreuil01-dind/restart?t=0|POST CodefloeRunnerMontreuil01/restart?t=0|POST CodefloeRunnerMontreuil02-dind/restart?t=0|POST CodefloeRunnerMontreuil02/restart?t=0|POST CodefloeFuzzRunner-dind/restart?t=0|POST CodefloeFuzzRunner/restart?t=0" \
   "$(calls | paste -sd'|' -)"
 
 rm -f "$TMP/bench-window.json"
@@ -120,7 +120,7 @@ check "a dry run prints the stop of the runner" \
 
 out=$(window status)
 check "status lists each runner and its Docker-in-Docker container" \
-  "CodefloeRunnerMontreuil01	running|CodefloeRunnerMontreuil01-dind	running|CodefloeRunnerMontreuil02	running|CodefloeRunnerMontreuil02-dind	running" \
+  "CodefloeRunnerMontreuil01	running|CodefloeRunnerMontreuil01-dind	running|CodefloeRunnerMontreuil02	running|CodefloeRunnerMontreuil02-dind	running|CodefloeFuzzRunner	running|CodefloeFuzzRunner-dind	running" \
   "$(echo "$out" | paste -sd'|' -)"
 
 bench_calls() { grep -E "^(POST|DELETE) " "$TMP/calls.log" | grep -E "Bench01|containers/create" | sed -E 's#/api/endpoints/3/docker/containers/##'; }

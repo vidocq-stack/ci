@@ -20,7 +20,8 @@ Environment:
                       containers on that environment
   PORTAINER_ENDPOINT  Portainer environment id (default: the only environment of the instance)
   BENCH_RUNNERS       CI runner containers, comma-separated; each has a `<name>-dind` companion
-                      (default CodefloeRunnerMontreuil01,CodefloeRunnerMontreuil02)
+                      (default CodefloeRunnerMontreuil01,CodefloeRunnerMontreuil02,
+                      CodefloeFuzzRunner)
   BENCH_RUNNER        the bench runner container, running only inside the window (default: none)
   BENCH_GRACE         seconds a runner gets to finish its jobs once asked to stop (default 3600). The
                       runner waits only if its config.yaml sets runner.shutdown_timeout at least as long.
@@ -38,7 +39,8 @@ import urllib.error
 import urllib.request
 
 CPU_IMAGE = ("alpine", "3.20")
-DEFAULT_RUNNERS = "CodefloeRunnerMontreuil01,CodefloeRunnerMontreuil02"
+# Every runner that would disturb a measurement, the nightly fuzzing one (Vidocq/vidocq#271) included.
+DEFAULT_RUNNERS = "CodefloeRunnerMontreuil01,CodefloeRunnerMontreuil02,CodefloeFuzzRunner"
 PENDING = object()  # a gateway gave up waiting for a long call that the Docker daemon goes on with
 POLL_SECONDS = float(os.environ.get("BENCH_POLL", "5"))
 CPU_FILES = ("G=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; "
