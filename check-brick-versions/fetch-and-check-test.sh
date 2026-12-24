@@ -36,9 +36,11 @@ mkdir -p "$TMP/gnu"
 cat > "$TMP/gnu/tar" <<S
 #!/usr/bin/env bash
 if [ "\$1" = --help ]; then echo '      --wildcards            use wildcards'; for i in \$(seq 1 200000); do echo "  --option-\$i"; done; exit 0; fi
-args=(); seen=0
-for a in "\$@"; do if [ "\$a" = --wildcards ]; then seen=1; else args+=("\$a"); fi; done
-case " \$* " in *pom.xml*) [ "\$seen" = 1 ] || { echo "tar: '*pom.xml': Not found in archive" >&2; exit 2; } ;; esac
+# Without --wildcards a pattern fails, as on GNU tar. With it, the real tar (GNU or bsdtar) extracts everything:
+# the flag and the pattern are dropped, so the stub behaves the same on either.
+args=(); seen=0; pattern=0
+for a in "\$@"; do case "\$a" in --wildcards) seen=1 ;; *pom.xml) pattern=1 ;; *) args+=("\$a") ;; esac; done
+[ "\$pattern" = 0 ] || [ "\$seen" = 1 ] || { echo "tar: '*pom.xml': Not found in archive" >&2; exit 2; }
 exec $(command -v tar) "\${args[@]}"
 S
 chmod +x "$TMP/gnu/tar"
