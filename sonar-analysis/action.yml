@@ -45,6 +45,15 @@ inputs:
   security-scans:
     description: "'true' also runs OSV-Scanner (dependency vulnerabilities), OpenGrep (security patterns) and Trivy (secrets, Dockerfile misconfigurations) and imports their SARIF reports into SonarQube as external issues (Vidocq/vidocq#269); they never stop the analysis, and the pull-request comment names a scan that gave no result"
     default: 'true'
+  dependency-gate:
+    description: >
+      'true' (with security-scans): OSV-Scanner also reads the build tooling (every dependency of the analysed modules
+      in any scope, and every Maven plugin with its dependencies, listed by maven-dependency-plugin with analysis-args),
+      and the job fails, after the analysis and its pull-request comment, on a known vulnerability in what ships (any
+      severity) or on a HIGH or CRITICAL one with a fixed version in the build tooling (osv-gate.py). The exceptions are
+      the repository's osv-scanner.toml and osv-scanner-tooling.toml. A gate that could not run is a warning, not a
+      failure. 'false' (default): report mode (Vidocq/vidocq#269)
+    default: 'false'
   targeted-tests:
     description: >
       'true' (pull requests only; a push to main always runs every test): the build runs only the tests of the
@@ -136,6 +145,7 @@ runs:
         ANALYSIS_ARGS: ${{ inputs.analysis-args }}
         CYCLONEDX_VERSION: ${{ inputs.cyclonedx-version }}
         SECURITY_SCANS: ${{ inputs.security-scans }}
+        DEPENDENCY_GATE: ${{ inputs.dependency-gate }}
         INFER: ${{ inputs.infer }}
         ERRORPRONE_SEVERITY: ${{ inputs.errorprone-severity }}
         TARGETED_TESTS: ${{ inputs.targeted-tests }}
@@ -207,6 +217,21 @@ runs:
         # 2. Security scans: their reports become external issues; they never stop the analysis. The script names the
         #    scans without a result in SONAR_SCANS_NOT_RUN, for the quality-gate step.
         if [ "${SECURITY_SCANS}" = "true" ]; then
+          # The build tooling of the dependency gate: the analysed modules (analysis-args, no lifecycle phase), every
+          # dependency in any scope and every plugin, into one listing that security-scans.sh hands to osv-gate.py.
+          if [ "${DEPENDENCY_GATE}" = "true" ]; then
+            TOOLING_LISTING="${RUNNER_TEMP:-/tmp}/vidocq-tooling-listing.txt"
+            rm -f "${TOOLING_LISTING}"
+            # shellcheck disable=SC2086
+            if ! mvn ${ANALYSIS_ARGS} -q \
+                org.apache.maven.plugins:maven-dependency-plugin:3.8.1:list -DincludeScope=test -DoutputScope=true \
+                org.apache.maven.plugins:maven-dependency-plugin:3.8.1:resolve-plugins \
+                -DoutputFile="${TOOLING_LISTING}" -DappendOutput=true; then
+              echo "::warning::dependency gate: the build tooling could not be listed"
+              rm -f "${TOOLING_LISTING}"
+            fi
+            export TOOLING_LISTING
+          fi
           if ! bash "${ACTION_PATH}/security-scans.sh"; then
             echo "::warning::The security scans failed."
             echo "SONAR_SCANS_NOT_RUN=OSV-Scanner, OpenGrep, Trivy" >> "$GITHUB_ENV"
@@ -393,6 +418,13 @@ runs:
             lines += ["", "⚠️ Infer without a result. This quality gate says nothing about data races: read the warnings "
                           "of the sonar job, then re-run it. Infer runs on an x86_64 runner whose job image has glibc "
                           "2.38 or later."]
+        # The dependency gate's verdict (security-scans.sh), which fails the job in the action's last step.
+        dependency_gate = os.environ.get("DEPENDENCY_GATE_RESULT", "")
+        if dependency_gate == "failed":
+            lines += ["", "❌ Dependency gate: known vulnerabilities fail this job. The table is in the summary of the "
+                          "sonar job: upgrade, or write the exception and its reason in `osv-scanner.toml`."]
+        elif dependency_gate == "not-run":
+            lines += ["", "⚠️ Dependency gate: not run. Read the warnings of the sonar job, then re-run it."]
         if failed:
             lines += ["", "Failed conditions:"] + [
                 "- `%s`: %s (must be %s %s)" % (c.get("metricKey"), c.get("actualValue", "?"),
@@ -409,8 +441,9 @@ runs:
         PY
 
     - name: Record the analysed code tree
-      # The next push of the same code (Vidocq/ci#57) reads this analysis's gate instead of analysing again.
-      if: steps.gate.outputs.analysis != '' && github.event_name == 'pull_request'
+      # The next push of the same code (Vidocq/ci#57) reads this analysis's gate instead of analysing again. Not when the
+      # dependency gate failed: the next run of that code runs the scans again, and fails again.
+      if: steps.gate.outputs.analysis != '' && github.event_name == 'pull_request' && env.DEPENDENCY_GATE_RESULT != 'failed'
       uses: https://codefloe.com/Vidocq/ci/validated-tree@bdcd808a9076918dcff7817000b5dcdf90288d17
       with:
         mode: record
@@ -432,3 +465,12 @@ runs:
         SERVER_URL: ${{ github.server_url }}
         ACTION_PATH: ${{ github.action_path }}
       run: python3 "${ACTION_PATH}/api-compat-comment.py" "${GITHUB_WORKSPACE:-$PWD}" || echo "::warning::The API compatibility report failed."
+
+    - name: Dependency gate
+      # Last, so that the analysis, its quality gate and the pull-request comment are there whatever the verdict
+      # (Vidocq/vidocq#269). security-scans.sh wrote the verdict, and the table in the job summary.
+      if: always() && inputs.dependency-gate == 'true' && env.DEPENDENCY_GATE_RESULT == 'failed'
+      shell: bash
+      run: |
+        echo "::error title=Dependency gate::known vulnerabilities, see the job summary: upgrade, or write the exception and its reason in osv-scanner.toml (osv-scanner-tooling.toml for the build tooling)"
+        exit 1

@@ -36,15 +36,30 @@ EOF
 cat > "$TMP/fixtures/trivy" <<'EOF'
 #!/usr/bin/env bash
 if [ -n "${STUB_TOOL_EXIT:-}" ]; then exit "$STUB_TOOL_EXIT"; fi
-out=""
+echo "$(basename "$0") $*" >> "$STUB_LOG/args"
+out=""; format=""; lockfile=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --output-file | --output) out="$2"; shift ;;
+    --format) format="$2"; shift ;;
+    -L) lockfile="$2"; shift ;;
     --sarif-output=*) out="${1#--sarif-output=}" ;;
   esac
   shift
 done
 basename "$0" >> "$STUB_LOG/ran"
+# OSV-Scanner's JSON answer: STUB_OSV_SHIPS for the SBOM of the build, STUB_OSV_TOOLING for the build tooling, else
+# nothing found. A finding ends with status 1, as OSV-Scanner does.
+if [ "$format" = "json" ]; then
+  answer='{"results":[]}'
+  case "$lockfile" in
+    *tooling.cdx.json) cp "$lockfile" "$STUB_LOG/tooling.cdx.json"; answer="${STUB_OSV_TOOLING:-$answer}" ;;
+    *) answer="${STUB_OSV_SHIPS:-$answer}" ;;
+  esac
+  printf '%s' "$answer" > "$out"
+  [ "$answer" = '{"results":[]}' ] || exit 1
+  exit 0
+fi
 printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"stub","rules":[]}},"results":[]}]}' > "$out"
 EOF
 
@@ -84,7 +99,8 @@ run() { # run <architecture> [VAR=value...] -> exit status; what happened is und
   rm -rf "$TMP/log" "$TMP/runner"
   mkdir -p "$TMP/log" "$TMP/runner"
   env PATH="$TMP/bin:$PATH" STUB_ARCH="$arch" STUB_LOG="$TMP/log" STUB_FIXTURES="$TMP/fixtures" \
-    GITHUB_WORKSPACE="$TMP/ws" RUNNER_TEMP="$TMP/runner" GITHUB_ENV="$TMP/log/env" "$@" \
+    GITHUB_WORKSPACE="$TMP/ws" RUNNER_TEMP="$TMP/runner" GITHUB_ENV="$TMP/log/env" \
+    GITHUB_STEP_SUMMARY="$TMP/log/summary" "$@" \
     bash "$HERE/security-scans.sh" > "$TMP/out" 2>&1
   echo $?
 }
@@ -139,6 +155,49 @@ check "... that scan alone is without a result" "OpenGrep" "$(handed SONAR_SCANS
 
 check "no SBOM: exit status" "0" "$(run x86_64 SBOM_PATH="$TMP/none.json")"
 check "... OSV-Scanner has no result, the two others ran" "OSV-Scanner|opengrep|trivy" "$(handed SONAR_SCANS_NOT_RUN)|$(ran)"
+
+# The dependency gate (Vidocq/vidocq#269): off unless asked for.
+osv_runs() { grep -c '^osv-scanner ' "$TMP/log/args" 2>/dev/null || true; }
+check "the gate off: OSV-Scanner runs once, for SonarQube, and no gate result is handed over" "0|1|unset" \
+  "$(run x86_64)|$(osv_runs)|$(handed DEPENDENCY_GATE_RESULT)"
+
+check "the gate on, nothing found: exit status" "0" "$(run x86_64 DEPENDENCY_GATE=true)"
+check "... OSV-Scanner also answers in JSON on what ships, and the gate passes" "2|passed" "$(osv_runs)|$(handed DEPENDENCY_GATE_RESULT)"
+check "... without a tooling listing, a warning says only what ships is scanned" "1" \
+  "$(grep -c '::warning::dependency gate: no build tooling listing' "$TMP/out")"
+check "... the report goes to the job summary" "1" "$(grep -c '^No known vulnerability' "$TMP/log/summary")"
+
+printf '\nThe following plugins have been resolved:\n   org.apache.maven.plugins:maven-surefire-plugin:maven-plugin:3.5.2\n' > "$TMP/listing.txt"
+check "the gate on, with a tooling listing: exit status" "0" \
+  "$(run x86_64 DEPENDENCY_GATE=true TOOLING_LISTING="$TMP/listing.txt")"
+check "... OSV-Scanner runs on the build tooling too, from its SBOM" "3|passed|pkg:maven/org.apache.maven.plugins/maven-surefire-plugin@3.5.2" \
+  "$(osv_runs)|$(handed DEPENDENCY_GATE_RESULT)|$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["components"][0]["purl"])' "$TMP/log/tooling.cdx.json" 2>/dev/null)"
+
+finding='{"results":[{"source":{"path":"x"},"packages":[{"package":{"name":"org.example:lib","version":"1.0"},"vulnerabilities":[{"id":"GHSA-xxxx","affected":[]}],"groups":[{"ids":["GHSA-xxxx"],"max_severity":"3.1"}]}]}]}'
+check "the gate on, a LOW vulnerability in what ships: the scans still end with status 0" "0" \
+  "$(run x86_64 DEPENDENCY_GATE=true STUB_OSV_SHIPS="$finding")"
+check "... the gate fails, and the summary names the vulnerability" "failed|1" \
+  "$(handed DEPENDENCY_GATE_RESULT)|$(grep -c '| blocking | what ships | org.example:lib | 1.0 | GHSA-xxxx |' "$TMP/log/summary")"
+check "... the error goes to the log" "1" "$(grep -c '^::error title=Dependency gate::' "$TMP/out")"
+
+check "the same LOW vulnerability in the build tooling: reported, the gate passes" "passed" \
+  "$(run x86_64 DEPENDENCY_GATE=true TOOLING_LISTING="$TMP/listing.txt" STUB_OSV_TOOLING="$finding" > /dev/null; handed DEPENDENCY_GATE_RESULT)"
+
+printf '[[IgnoredVulns]]\nid = "GHSA-xxxx"\nreason = "test"\n' > "$TMP/ws/osv-scanner.toml"
+run x86_64 DEPENDENCY_GATE=true TOOLING_LISTING="$TMP/listing.txt" > /dev/null
+check "the repository's osv-scanner.toml is the allowlist of every OSV-Scanner run" "3" \
+  "$(grep -c "^osv-scanner .*--config $TMP/ws/osv-scanner.toml" "$TMP/log/args")"
+rm "$TMP/ws/osv-scanner.toml"
+
+run x86_64 DEPENDENCY_GATE=true STUB_NO_DOWNLOAD=osv-scanner_linux > /dev/null
+check "OSV-Scanner cannot be downloaded: the gate did not run, and says so" "not-run|1" \
+  "$(handed DEPENDENCY_GATE_RESULT)|$(grep -c '::warning::dependency gate: not run' "$TMP/out")"
+run x86_64 DEPENDENCY_GATE=true SBOM_PATH="$TMP/none.json" > /dev/null
+check "no SBOM: the gate did not run" "not-run" "$(handed DEPENDENCY_GATE_RESULT)"
+run x86_64 DEPENDENCY_GATE=true STUB_TOOL_EXIT=126 > /dev/null
+check "OSV-Scanner fails: the gate did not run" "not-run" "$(handed DEPENDENCY_GATE_RESULT)"
+run riscv64 DEPENDENCY_GATE=true > /dev/null
+check "no pinned release for the architecture: the gate did not run" "not-run" "$(handed DEPENDENCY_GATE_RESULT)"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed"

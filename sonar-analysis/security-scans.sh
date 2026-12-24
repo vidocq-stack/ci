@@ -21,6 +21,12 @@
 # Writes the comma-separated report list (possibly empty) to $RUNNER_TEMP/vidocq-security/sarif-paths
 # and to SONAR_SARIF_PATHS in $GITHUB_ENV, and the scans without a result ("OSV-Scanner, OpenGrep",
 # empty when the three gave one) to SONAR_SCANS_NOT_RUN in $GITHUB_ENV.
+#
+# The dependency gate (DEPENDENCY_GATE=true, the action's dependency-gate input): OSV-Scanner answers
+# again in JSON, on the SBOM and on the build tooling TOOLING_LISTING names (a maven-dependency-plugin
+# listing the action writes), and osv-gate.py applies the policy. Its table goes to the job summary,
+# its verdict (passed, failed, not-run) to DEPENDENCY_GATE_RESULT in $GITHUB_ENV; the script still
+# ends with 0, and the action's last step fails the job on "failed".
 set -uo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$PWD}"
@@ -84,6 +90,13 @@ hand_over() {
     if [ -n "$missing" ]; then echo "Security scans without a result: $missing"; fi
 }
 
+# gate_result <passed|failed|not-run> [reason]: the dependency gate's result, for the action's last step, which fails
+# the job on "failed". "not-run" is a scan that could not run: reported, like the other scans without a result.
+gate_result() {
+    echo "DEPENDENCY_GATE_RESULT=$1" >> "${GITHUB_ENV:-/dev/null}"
+    if [ "$1" = "not-run" ]; then echo "::warning::dependency gate: not run, $2"; fi
+}
+
 OSV_VERSION=2.6.0
 OPENGREP_VERSION=1.30.1
 # opengrep-rules: the community rules, forked from semgrep-rules before its 2025 licence change
@@ -115,22 +128,77 @@ case "$ARCH" in
         ;;
     *)
         echo "::warning::security scans: no pinned release for the architecture $ARCH, no scan runs"
+        if [ "${DEPENDENCY_GATE:-false}" = "true" ]; then gate_result not-run "no OSV-Scanner for $ARCH"; fi
         hand_over
         exit 0
         ;;
 esac
 
+# The allowlists, at the root of the repository, in OSV-Scanner's format ([[IgnoredVulns]], each with its reason and
+# an ignoreUntil): osv-scanner.toml for what ships, osv-scanner-tooling.toml for the build tooling alone, so that an
+# exception granted to a test dependency or a Maven plugin never hides the same vulnerability in what ships. Without
+# osv-scanner-tooling.toml, the build tooling is read with osv-scanner.toml.
+SHIPS_ALLOWLIST="$ROOT/osv-scanner.toml"
+TOOLING_ALLOWLIST="$ROOT/osv-scanner-tooling.toml"
+[ -f "$TOOLING_ALLOWLIST" ] || TOOLING_ALLOWLIST="$SHIPS_ALLOWLIST"
+
+# osv <output> <format> <allowlist> <file>...: OSV-Scanner over CycloneDX files, with the allowlist when it exists.
+# Returns OSV-Scanner's status: 0 nothing found, 1 vulnerabilities found, anything else a failure of the tool.
+osv() {
+    local out="$1" format="$2" allowlist="$3" args=()
+    shift 3
+    for file in "$@"; do args+=(-L "$file"); done
+    if [ -f "$allowlist" ]; then args+=(--config "$allowlist"); fi
+    "$WORK/bin/osv-scanner" scan source "${args[@]}" --format "$format" --output-file "$out"
+}
+
+# The dependency gate (DEPENDENCY_GATE=true): what ships, then the build tooling the TOOLING_LISTING file names (a
+# maven-dependency-plugin listing, see osv-gate.py), through the policy of osv-gate.py. Its report goes to the job
+# summary, its result to DEPENDENCY_GATE_RESULT.
+dependency_gate() {
+    local answers=(--ships "$WORK/osv-ships.json") rc
+    osv "$WORK/osv-ships.json" json "$SHIPS_ALLOWLIST" "$SBOM"
+    rc=$?
+    if [ "$rc" -gt 1 ]; then gate_result not-run "OSV-Scanner failed on what ships (exit $rc)"; return; fi
+    if [ -s "${TOOLING_LISTING:-}" ]; then
+        if python3 "$HERE/osv-gate.py" tooling-bom "$TOOLING_LISTING" "$SBOM" "$WORK/tooling.cdx.json"; then
+            osv "$WORK/osv-tooling.json" json "$TOOLING_ALLOWLIST" "$WORK/tooling.cdx.json"
+            rc=$?
+            if [ "$rc" -gt 1 ]; then gate_result not-run "OSV-Scanner failed on the build tooling (exit $rc)"; return; fi
+            answers+=(--tooling "$WORK/osv-tooling.json")
+        else
+            gate_result not-run "cannot read the build tooling listing"
+            return
+        fi
+    else
+        echo "::warning::dependency gate: no build tooling listing, only what ships is scanned"
+    fi
+    python3 "$HERE/osv-gate.py" verdict "${answers[@]}" > "$WORK/dependency-gate.md"
+    rc=$?
+    grep -v '^::' "$WORK/dependency-gate.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    grep '^::' "$WORK/dependency-gate.md"
+    case "$rc" in
+        0) gate_result passed ;;
+        1) gate_result failed ;;
+        *) gate_result not-run "cannot read the OSV-Scanner answers" ;;
+    esac
+}
+
 echo "::group::OSV-Scanner $OSV_VERSION (dependencies)"
 SBOM="${SBOM_PATH:-$ROOT/target/bom.json}"
 if [ ! -s "$SBOM" ]; then
     echo "::warning::security scans: no SBOM at $SBOM, OSV-Scanner skipped"
+    if [ "${DEPENDENCY_GATE:-false}" = "true" ]; then gate_result not-run "no SBOM at $SBOM"; fi
 elif fetch "https://github.com/google/osv-scanner/releases/download/v$OSV_VERSION/$OSV_ASSET" "$WORK/bin/osv-scanner" "$OSV_SHA256"; then
     chmod +x "$WORK/bin/osv-scanner"
     # The file name tells OSV-Scanner it is a CycloneDX SBOM (bom.json, per the specification).
-    "$WORK/bin/osv-scanner" scan source -L "$SBOM" --format sarif --output-file "$WORK/osv.sarif"
+    osv "$WORK/osv.sarif" sarif "$SHIPS_ALLOWLIST" "$SBOM"
     rc=$?
     # 0: nothing found, 1: vulnerabilities found; anything else is a failure of the tool.
     if [ "$rc" -le 1 ]; then keep osv-scanner "$WORK/osv.sarif"; else echo "::warning::OSV-Scanner failed (exit $rc)"; fi
+    if [ "${DEPENDENCY_GATE:-false}" = "true" ]; then dependency_gate; fi
+elif [ "${DEPENDENCY_GATE:-false}" = "true" ]; then
+    gate_result not-run "OSV-Scanner could not be downloaded"
 fi
 echo "::endgroup::"
 
