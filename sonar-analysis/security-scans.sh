@@ -165,7 +165,8 @@ dependency_gate() {
             osv "$WORK/osv-tooling.json" json "$TOOLING_ALLOWLIST" "$WORK/tooling.cdx.json"
             rc=$?
             if [ "$rc" -gt 1 ]; then gate_result not-run "OSV-Scanner failed on the build tooling (exit $rc)"; return; fi
-            answers+=(--tooling "$WORK/osv-tooling.json")
+            # The tooling SBOM too: it says what pulls each package in, for the error lines of a failing gate.
+            answers+=(--tooling "$WORK/osv-tooling.json" --tooling-bom "$WORK/tooling.cdx.json")
         else
             gate_result not-run "cannot read the build tooling listing"
             return

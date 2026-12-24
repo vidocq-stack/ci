@@ -178,10 +178,16 @@ check "the gate on, a LOW vulnerability in what ships: the scans still end with 
   "$(run x86_64 DEPENDENCY_GATE=true STUB_OSV_SHIPS="$finding")"
 check "... the gate fails, and the summary names the vulnerability" "failed|1" \
   "$(handed DEPENDENCY_GATE_RESULT)|$(grep -c '| blocking | what ships | org.example:lib | 1.0 | GHSA-xxxx |' "$TMP/log/summary")"
-check "... the error goes to the log" "1" "$(grep -c '^::error title=Dependency gate::' "$TMP/out")"
+check "... the log names the vulnerability, then the count" "1|1" \
+  "$(grep -c '^::error title=Dependency gate::org.example:lib 1.0: GHSA-xxxx, LOW, fixed in no fix yet$' "$TMP/out")|$(grep -c '^::error title=Dependency gate::1 known vulnerabilities fail the gate' "$TMP/out")"
 
 check "the same LOW vulnerability in the build tooling: reported, the gate passes" "passed" \
   "$(run x86_64 DEPENDENCY_GATE=true TOOLING_LISTING="$TMP/listing.txt" STUB_OSV_TOOLING="$finding" > /dev/null; handed DEPENDENCY_GATE_RESULT)"
+
+serious='{"results":[{"source":{"path":"x"},"packages":[{"package":{"name":"maven-surefire-plugin","version":"3.5.2"},"vulnerabilities":[{"id":"GHSA-yyyy","affected":[{"package":{"name":"org.apache.maven.plugins:maven-surefire-plugin"},"ranges":[{"events":[{"introduced":"0"},{"fixed":"3.5.3"}]}]}]}],"groups":[{"ids":["GHSA-yyyy"],"max_severity":"7.5"}]}]}]}'
+run x86_64 DEPENDENCY_GATE=true TOOLING_LISTING="$TMP/listing.txt" STUB_OSV_TOOLING="$serious" > /dev/null
+check "a HIGH vulnerability with a fix in the build tooling: the gate fails, and the log says what pulls it" "failed|1" \
+  "$(handed DEPENDENCY_GATE_RESULT)|$(grep -c '^::error title=Dependency gate::org.apache.maven.plugins:maven-surefire-plugin 3.5.2: GHSA-yyyy, HIGH, fixed in 3.5.3, pulled by a Maven plugin$' "$TMP/out")"
 
 printf '[[IgnoredVulns]]\nid = "GHSA-xxxx"\nreason = "test"\n' > "$TMP/ws/osv-scanner.toml"
 run x86_64 DEPENDENCY_GATE=true TOOLING_LISTING="$TMP/listing.txt" > /dev/null

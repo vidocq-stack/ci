@@ -29,8 +29,10 @@ LABELS = {"CRITICAL": "CRITICAL", "HIGH": "HIGH", "MODERATE": "MEDIUM", "MEDIUM"
 
 
 def maven_names(listing):
-    """(group, artifact, version) of every artifact a maven-dependency-plugin listing names, in order, once each."""
-    seen, names, section = set(), [], None
+    """{(group, artifact, version): [what pulls it]} of every artifact a maven-dependency-plugin listing names, in
+    order. What pulls it: "<scope> scope" for a dependency of a module (the listing does not name the module), the
+    plugin (group:artifact:version) for a plugin's own dependency, "a Maven plugin" for a plugin itself."""
+    names, section, plugin = {}, None, None
     for line in listing.splitlines():
         text = line.strip()
         if text.startswith("The following files have been resolved"):
@@ -46,17 +48,24 @@ def maven_names(listing):
             # group:artifact:type[:classifier]:version:scope
             if len(fields) not in (5, 6):
                 continue
-            version = fields[-2]
+            version, origin = fields[-2], "%s scope" % fields[-1]
         else:
-            # group:artifact:type[:classifier]:version
+            # group:artifact:type[:classifier]:version; a plugin's dependencies are indented under it
             if len(fields) not in (4, 5):
                 continue
             version = fields[-1]
-        name = (fields[0], fields[1], version)
-        if name not in seen:
-            seen.add(name)
-            names.append(name)
+            if line.startswith("      ") and plugin:
+                origin = plugin
+            else:
+                plugin, origin = "%s:%s:%s" % (fields[0], fields[1], version), "a Maven plugin"
+        origins = names.setdefault((fields[0], fields[1], version), [])
+        if origin not in origins:
+            origins.append(origin)
     return names
+
+
+def pulled_by(origins, shown=3):
+    return ", ".join(origins[:shown]) + (", and %d more" % (len(origins) - shown) if len(origins) > shown else "")
 
 
 def sbom_names(document):
@@ -67,8 +76,10 @@ def sbom_names(document):
 def tooling_bom(listing, sbom):
     """The CycloneDX document of the build tooling."""
     shipped = sbom_names(sbom)
-    components = [{"type": "library", "group": g, "name": a, "version": v, "purl": "pkg:maven/%s/%s@%s" % (g, a, v)}
-                  for g, a, v in maven_names(listing) if (g, a, v) not in shipped and not v.endswith("-SNAPSHOT")]
+    components = [{"type": "library", "group": g, "name": a, "version": v, "purl": "pkg:maven/%s/%s@%s" % (g, a, v),
+                   "properties": [{"name": "vidocq:pulled-by", "value": pulled_by(origins)}]}
+                  for (g, a, v), origins in maven_names(listing).items()
+                  if (g, a, v) not in shipped and not v.endswith("-SNAPSHOT")]
     return {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "components": components}
 
 
@@ -106,8 +117,10 @@ def fixed_in(vulnerability, package):
     return sorted(set(versions))
 
 
-def findings(answer, scope):
-    """[(verdict, scope, package, version, label, severity, fix)] of one OSV-Scanner answer."""
+def findings(answer, scope, origins=None):
+    """[(verdict, scope, package, version, label, severity, fix, pulled by)] of one OSV-Scanner answer; origins:
+    (artifactId, version) -> what pulls it in, from the tooling SBOM."""
+    origins = origins or {}
     rows, seen = [], set()
     for source in answer.get("results") or []:
         for package in source.get("packages") or []:
@@ -123,9 +136,28 @@ def findings(answer, scope):
                 fixes = fixed_in(vulnerability, name)
                 blocking = scope == SHIPS or (level in SERIOUS and bool(fixes))
                 rows.append(("blocking" if blocking else "reported", scope, full_name(vulnerability, name), version,
-                             label, level,
-                             ", ".join(fixes) if fixes else "no fix yet"))
+                             label, level, ", ".join(fixes) if fixes else "no fix yet",
+                             origins.get((name.split(":")[-1], version), "")))
     return rows
+
+
+def tooling_origins(document):
+    """(artifactId, version) -> what pulls it in, from the tooling SBOM tooling-bom wrote. OSV-Scanner names a Maven
+    package by its artifactId alone: two packages of one artifactId and version have their origins joined."""
+    origins = {}
+    for component in document.get("components") or []:
+        for prop in component.get("properties") or []:
+            if prop.get("name") == "vidocq:pulled-by":
+                key = (component.get("name", ""), component.get("version", ""))
+                origins[key] = ", ".join(filter(None, [origins.get(key), prop.get("value", "")]))
+    return origins
+
+
+def error_line(row):
+    """One log line per failing finding, so that a red job says what to upgrade or to allowlist."""
+    _, _, package, version, label, level, fix, origin = row
+    line = "::error title=Dependency gate::%s %s: %s, %s, fixed in %s" % (package, version, label, level, fix)
+    return line + (", pulled by " + origin if origin else "")
 
 
 def report(rows):
@@ -135,32 +167,42 @@ def report(rows):
              "repository's `osv-scanner.toml` (Vidocq/vidocq#269).", ""]
     if not rows:
         return "\n".join(lines + ["No known vulnerability.", ""])
-    lines += ["| Verdict | Scope | Package | Version | Vulnerability | Severity | Fixed in |",
-              "|---|---|---|---|---|---|---|"]
+    lines += ["| Verdict | Scope | Package | Version | Vulnerability | Severity | Fixed in | Pulled by |",
+              "|---|---|---|---|---|---|---|---|"]
     lines += ["| %s |" % " | ".join(row) for row in sorted(rows)]
     return "\n".join(lines + [""])
 
 
 def verdict(arguments):
-    answers, scope = [], None
+    answers, scope, origins = [], None, {}
     for argument in arguments:
-        if argument in ("--ships", "--tooling"):
-            scope = SHIPS if argument == "--ships" else TOOLING
+        if argument in ("--ships", "--tooling", "--tooling-bom"):
+            scope = argument
+        elif scope == "--tooling-bom":
+            try:
+                with open(argument, encoding="utf-8") as fh:
+                    origins = tooling_origins(json.load(fh))
+            except (OSError, ValueError) as error:
+                print("::warning title=Dependency gate::cannot read the tooling SBOM (%s)" % error)
+            scope = None
         elif scope:
-            answers.append((scope, argument))
+            answers.append((SHIPS if scope == "--ships" else TOOLING, argument))
             scope = None
     rows = []
     for scope, path in answers:
         try:
             with open(path, encoding="utf-8") as fh:
-                rows += findings(json.load(fh), scope)
+                rows += findings(json.load(fh), scope, origins if scope == TOOLING else None)
         except (OSError, ValueError, KeyError, TypeError) as error:
             print("::error title=Dependency gate::cannot read the OSV-Scanner answer for %s (%s)" % (scope, error))
             return 2
     print(report(rows))
-    blocking = sum(1 for row in rows if row[0] == "blocking")
-    if blocking:
-        print("::error title=Dependency gate::%d known vulnerabilities fail the gate, see the job summary" % blocking)
+    failing = sorted(row for row in rows if row[0] == "blocking")
+    if failing:
+        for row in failing:
+            print(error_line(row))
+        print("::error title=Dependency gate::%d known vulnerabilities fail the gate, listed above and in the job "
+              "summary" % len(failing))
         return 1
     if rows:
         print("::warning title=Dependency gate::%d known vulnerabilities reported, none failing the gate" % len(rows))
