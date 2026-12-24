@@ -16,8 +16,9 @@ if ! { command -v python3 >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; };
 fi
 work="$(mktemp -d)"
 auth=(); [ -n "${BOT_TOKEN:-}" ] && auth=(-H "Authorization: token ${BOT_TOKEN}")
-# GNU tar needs --wildcards for a pattern, bsdtar does not know the flag.
-wild=(); tar --help 2>&1 | grep -q -- '--wildcards' && wild=(--wildcards)
+# GNU tar needs --wildcards for a pattern, bsdtar does not know the flag. The help is read whole: through
+# `| grep -q`, tar dies of SIGPIPE once grep has its match, and pipefail then reads the probe as a miss.
+wild=(); case "$(tar --help 2>&1)" in *--wildcards*) wild=(--wildcards) ;; esac
 # One archive request, poms only: the guard never needs the sources.
 if ! curl -fsSL --retry 3 ${auth[@]+"${auth[@]}"} \
       "${BASE_URL%/}/api/v1/repos/${CHECK_REPO}/archive/${CHECK_REF}.tar.gz" -o "$work/src.tgz" \

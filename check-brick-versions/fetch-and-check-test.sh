@@ -29,6 +29,22 @@ check "the archive of the right repository and commit is requested" "1" "$(grep 
 check "the poms were extracted and the guard ran (graph unreadable: skipped)" "1" "$(grep -c 'dependency graph unreadable' <<<"$out")"
 [[ "$out" == *"dependency graph unreadable"* ]] || { echo "---- output of fetch-and-check.sh:"; echo "$out" | head -20; echo "----"; }
 
+# A GNU tar: a pattern needs --wildcards, and its --help goes on long after naming it. The probe reads that help
+# through a pipe; a reader that stops at the first match kills tar with SIGPIPE, and pipefail must not take that
+# for "no --wildcards" (the runner's tar failed this way, at random).
+mkdir -p "$TMP/gnu"
+cat > "$TMP/gnu/tar" <<S
+#!/usr/bin/env bash
+if [ "\$1" = --help ]; then echo '      --wildcards            use wildcards'; for i in \$(seq 1 200000); do echo "  --option-\$i"; done; exit 0; fi
+args=(); seen=0
+for a in "\$@"; do if [ "\$a" = --wildcards ]; then seen=1; else args+=("\$a"); fi; done
+case " \$* " in *pom.xml*) [ "\$seen" = 1 ] || { echo "tar: '*pom.xml': Not found in archive" >&2; exit 2; } ;; esac
+exec $(command -v tar) "\${args[@]}"
+S
+chmod +x "$TMP/gnu/tar"
+out=$("${NOPROXY[@]}" PATH="$TMP/gnu:$TMP/bin:$PATH" CHECK_REPO=Vidocq/foy CHECK_REF=abc123 BASE_URL=http://127.0.0.1:9 bash "$HERE/fetch-and-check.sh" 2>&1)
+check "a GNU tar with a long --help gets --wildcards, and the poms are extracted" "1" "$(grep -c 'dependency graph unreadable' <<<"$out")"
+
 rm "$TMP/archive.tgz"
 out=$(PATH="$TMP/bin:$PATH" CHECK_REPO=Vidocq/foy CHECK_REF=abc123 BASE_URL=http://127.0.0.1:9 bash "$HERE/fetch-and-check.sh" 2>&1); rc=$?
 check "archive unreadable: notice and exit 0" "1" "$(grep -c '::notice.*check skipped' <<<"$out")"
