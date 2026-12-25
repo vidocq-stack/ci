@@ -21,7 +21,11 @@ inputs:
 runs:
   using: composite
   steps:
+    # setup-java asks api.adoptium.net which Temurin archive to take: when that API is down (2026-12-24, every job
+    # failed before Maven), the next step installs the same archive from Adoptium's GitHub release instead.
     - name: Set up Java ${{ inputs.java-version }} (${{ inputs.distribution }})
+      id: setup-java
+      continue-on-error: true
       uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
       with:
         java-version: ${{ inputs.java-version }}
@@ -31,6 +35,26 @@ runs:
         # differ in case (linux vs Linux), so it saved the whole repository again after every
         # job (Vidocq/vidocq#285).
         cache: ${{ inputs.cache != 'maven' && inputs.cache || '' }}
+
+    # Only Temurin, and only a feature version (25): another distribution, or an exact version, still fails here.
+    # The archive is checked against the SHA-256 Adoptium publishes with it (install-jdk.sh). setup-java's own
+    # dependency cache (a cache input other than maven) is not restored on this path.
+    - name: Install Temurin ${{ inputs.java-version }} from its GitHub release (setup-java failed)
+      if: steps.setup-java.outcome == 'failure'
+      shell: bash
+      env:
+        JAVA_FEATURE: ${{ inputs.java-version }}
+        DISTRIBUTION: ${{ inputs.distribution }}
+      run: |
+        set -euo pipefail
+        if [ "$DISTRIBUTION" != temurin ]; then
+          echo "::error title=JDK::setup-java could not install $DISTRIBUTION $JAVA_FEATURE, and only Temurin has a fallback"
+          exit 1
+        fi
+        echo "::warning title=JDK::setup-java could not install Temurin $JAVA_FEATURE (is api.adoptium.net down?): installing it from its GitHub release"
+        home=$(bash "${{ github.action_path }}/install-jdk.sh" "$JAVA_FEATURE" "${RUNNER_TEMP:-/tmp}/temurin")
+        echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+        echo "$home/bin" >> "$GITHUB_PATH"
 
     # One cache per repository and set of poms. An exact hit is not saved again; a miss
     # restores the newest cache of the same repository, else of any repository, and saves a
