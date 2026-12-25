@@ -40,7 +40,9 @@ runs:
     # The archive is checked against the SHA-256 Adoptium publishes with it (install-jdk.sh). setup-java's own
     # dependency cache (a cache input other than maven) is not restored on this path.
     - name: Install Temurin ${{ inputs.java-version }} from its GitHub release (setup-java failed)
+      id: install-jdk
       if: steps.setup-java.outcome == 'failure'
+      continue-on-error: true
       shell: bash
       env:
         JAVA_FEATURE: ${{ inputs.java-version }}
@@ -55,6 +57,86 @@ runs:
         home=$(bash "${{ github.action_path }}/install-jdk.sh" "$JAVA_FEATURE" "${RUNNER_TEMP:-/tmp}/temurin")
         echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
         echo "$home/bin" >> "$GITHUB_PATH"
+
+    # The JDK cache: the last resort when Adoptium's API and GitHub are both down. It is restored only once
+    # setup-java and the fallback above have both failed, never before them: restored first, it would put a JDK in
+    # setup-java's tool cache, which setup-java then takes without asking for a newer Temurin. A job that installed
+    # Temurin saves it under a key that ends with its exact version (java.runtime.version), so a new Temurin makes a
+    # new entry and the restore takes the newest one of the feature version. Temurin only: the tool cache folder is
+    # setup-java's name for it (Java_Temurin-Hotspot_jdk). The release (release-maven) never uses this cache: a
+    # cached JDK is not checked against Adoptium's SHA-256 again.
+    - name: Restore the cached Temurin ${{ inputs.java-version }} (setup-java and its fallback failed)
+      if: steps.setup-java.outcome == 'failure' && steps.install-jdk.outcome == 'failure' && inputs.distribution == 'temurin'
+      continue-on-error: true
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: |
+          ${{ runner.tool_cache }}/Java_Temurin-Hotspot_jdk
+          ${{ runner.temp }}/temurin
+        key: jdk-${{ runner.os }}-${{ runner.arch }}-temurin-${{ inputs.java-version }}-
+        restore-keys: |
+          jdk-${{ runner.os }}-${{ runner.arch }}-temurin-${{ inputs.java-version }}-
+
+    - name: Use the cached Temurin ${{ inputs.java-version }} (setup-java and its fallback failed)
+      if: steps.setup-java.outcome == 'failure' && steps.install-jdk.outcome == 'failure'
+      shell: bash
+      env:
+        JAVA_FEATURE: ${{ inputs.java-version }}
+        DISTRIBUTION: ${{ inputs.distribution }}
+        TOOL_CACHE: ${{ runner.tool_cache }}
+        TEMURIN_DIR: ${{ runner.temp }}/temurin
+      run: |
+        set -euo pipefail
+        if [ "$DISTRIBUTION" != temurin ]; then
+          echo "::error title=JDK::setup-java could not install $DISTRIBUTION $JAVA_FEATURE, and only Temurin has a fallback"
+          exit 1
+        fi
+        # cached-jdk.sh runs `java -version` on each cached JDK and takes the newest one of the feature version.
+        if ! home=$(bash "${{ github.action_path }}/cached-jdk.sh" "$JAVA_FEATURE" \
+            "$TOOL_CACHE/Java_Temurin-Hotspot_jdk" "$TEMURIN_DIR"); then
+          echo "::error title=JDK::Temurin $JAVA_FEATURE could not be installed from Adoptium's API, nor from its GitHub release, and no cached JDK runs"
+          exit 1
+        fi
+        echo "::warning title=JDK::Temurin $JAVA_FEATURE could not be installed from Adoptium's API nor from its GitHub release: the job builds with the cached JDK in $home"
+        echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+        echo "$home/bin" >> "$GITHUB_PATH"
+
+    - name: Key of the Temurin cache
+      id: jdk-key
+      if: (steps.setup-java.outcome == 'success' || steps.install-jdk.outcome == 'success') && inputs.distribution == 'temurin'
+      shell: bash
+      env:
+        JAVA_FEATURE: ${{ inputs.java-version }}
+      run: |
+        set -euo pipefail
+        version=$("$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 \
+          | awk -F' = ' '/^ *java.runtime.version = / { print $2 }')
+        # 25.0.1+8-LTS; nothing to save for an exact java-version (25.0.1), which has no fallback either.
+        if [[ $JAVA_FEATURE =~ ^[0-9]+$ && $version =~ ^[0-9][0-9A-Za-z.+_-]*$ ]]; then
+          echo "key=jdk-${RUNNER_OS}-${RUNNER_ARCH}-temurin-${JAVA_FEATURE}-${version}" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Look up the Temurin cache
+      id: jdk-cache
+      if: steps.jdk-key.outputs.key != ''
+      continue-on-error: true
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: |
+          ${{ runner.tool_cache }}/Java_Temurin-Hotspot_jdk
+          ${{ runner.temp }}/temurin
+        key: ${{ steps.jdk-key.outputs.key }}
+        lookup-only: true
+
+    - name: Save Temurin in the cache
+      if: steps.jdk-key.outputs.key != '' && steps.jdk-cache.outcome == 'success' && steps.jdk-cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: |
+          ${{ runner.tool_cache }}/Java_Temurin-Hotspot_jdk
+          ${{ runner.temp }}/temurin
+        key: ${{ steps.jdk-key.outputs.key }}
 
     # One cache per repository and set of poms. An exact hit is not saved again; a miss
     # restores the newest cache of the same repository, else of any repository, and saves a

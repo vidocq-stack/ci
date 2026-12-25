@@ -86,6 +86,7 @@ jobs:
           bash scripts/train-merge-test.sh
           bash setup-maven/install-maven-test.sh
           bash setup-maven/install-jdk-test.sh
+          bash setup-maven/cached-jdk-test.sh
           bash setup-maven/snapshot-repositories-test.sh
           bash release-maven/bump-consumers-test.sh
           bash release-maven/create-forgejo-release-test.sh
