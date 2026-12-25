@@ -72,6 +72,7 @@ jobs:
           bash sonar-analysis/normalize-sarif-test.sh
           bash sonar-analysis/infer-test.sh
           bash sonar-analysis/errorprone-test.sh
+          python3 -I sonar-analysis/api-compat-comment-test.py
           bash select-tck/select-tck-test.sh
           bash validated-tree/validated-tree-test.sh
           bash docs-only-changes/changes-test.sh
