@@ -138,8 +138,12 @@ runs:
     # runner makes ONE clone of Vidocq/ci instead of two — under forge
     # rate-limiting (504 on burst clones after a force-tag) this is the
     # difference between green and red.
+    # setup-java asks api.adoptium.net which Temurin archive to take: when that API is down (2026-12-24), the next
+    # step installs the same archive from Adoptium's GitHub release instead, as setup-maven does.
     - name: Set up Java ${{ inputs.java-version }} (temurin)
+      id: setup-java
       if: inputs.java-setup != 'false'
+      continue-on-error: true
       uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
       with:
         java-version: ${{ inputs.java-version }}
@@ -150,6 +154,22 @@ runs:
         # INTO the workspace and trips the release.sh precheck
         # ("working tree is dirty"). A release is rare; the extra ~30s of
         # Maven download is acceptable for a clean worktree.
+
+    # setup-maven's install-jdk.sh, by its path in this same clone of Vidocq/ci (as for install-maven.sh below): the
+    # archive is extracted only once it matches the SHA-256 Adoptium publishes with it, and the step fails when it
+    # cannot, so a release never builds with an unverified JDK. Unlike setup-maven, no cached JDK as a last resort:
+    # a cached JDK is not checked against that SHA-256 again. Only a feature version (25) has this fallback.
+    - name: Install Temurin ${{ inputs.java-version }} from its GitHub release (setup-java failed)
+      if: inputs.java-setup != 'false' && steps.setup-java.outcome == 'failure'
+      shell: bash
+      env:
+        JAVA_FEATURE: ${{ inputs.java-version }}
+      run: |
+        set -euo pipefail
+        echo "::warning title=JDK::setup-java could not install Temurin $JAVA_FEATURE (is api.adoptium.net down?): installing it from its GitHub release"
+        home=$(bash "${{ github.action_path }}/../setup-maven/install-jdk.sh" "$JAVA_FEATURE" "${RUNNER_TEMP:-/tmp}/temurin")
+        echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+        echo "$home/bin" >> "$GITHUB_PATH"
 
     - name: Install Maven ${{ inputs.maven-version }}
       shell: bash
