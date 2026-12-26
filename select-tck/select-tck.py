@@ -6,8 +6,8 @@
 
 EFF.xml is `mvn -Ptck help:effective-pom -Doutput=EFF.xml` of the repository (the profile that
 declares the runners). FILE lists the pull request's changed paths, one per line, relative to
-the repository root. --modules is the `ci.tck.modules` property: runner module paths,
-comma-separated.
+the repository root. --modules is the `ci.tck.projects` property (read by tck-projects.py, which
+still accepts the old name `ci.tck.modules`): runner module paths, comma-separated.
 
 A changed path belongs to the deepest reactor module whose directory holds it. The modules
 owning a changed path, and every reactor module that depends on them by any reference (the

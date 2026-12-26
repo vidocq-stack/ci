@@ -6,7 +6,8 @@
 #                  the base branch, renames as delete + add). The modules owning them, every
 #                  reactor module depending on them, and the modules naming them in src/ keep
 #                  their tests (changed-modules.py, with the -Ptck model too when the repository
-#                  declares ci.tck.modules); every other non-pom module of the build's reactor gets
+#                  declares ci.tck.projects, or its old name ci.tck.modules, read through
+#                  select-tck/tck-projects.py); every other non-pom module of the build's reactor gets
 #                  skipTests/skipITs/invoker.skip in its pom. The install that follows is the same
 #                  command as without this step.
 #   MODE=restore   right after the install, with if: always(): put every edited pom back, byte
@@ -47,6 +48,7 @@ MODE_OUT="${TESTS_MODE_OUT:-$DIR/mode.txt}"
 EDIT_MARKER="$DIR/EDITS-IN-PLACE"
 SKIP_TESTS_PY="${SKIP_TESTS_PY:-$LIB/skip-tests.py}"
 CHANGED_MODULES_PY="${CHANGED_MODULES_PY:-$HERE/changed-modules.py}"
+TCK_PROJECTS_PY="$HERE/../select-tck/tck-projects.py"
 HELP_PLUGIN=org.apache.maven.plugins:maven-help-plugin:3.5.2
 REPO="$PWD"
 SUBJECT="${GITHUB_REPOSITORY:-the repository}"
@@ -152,11 +154,13 @@ for el in root:
                 print(' '.join((p.text or '').split()))
 PY
 }
-tck=$(root_property ci.tck.modules)
+# The TCK runners: ci.tck.projects, else the old name ci.tck.modules with a warning (Vidocq/vidocq#764).
+tck=$(python3 "$TCK_PROJECTS_PY" pom.xml 2>"$DIR/tck-projects.warn" || true)
+[ ! -s "$DIR/tck-projects.warn" ] || echo "::warning title=${NOTICE_TITLE}::${SUBJECT}: $(head -n 1 "$DIR/tck-projects.warn")"
 mention_local=$(root_property ci.targeted.mention-local)
 [ -z "$mention_local" ] || echo "Mentions kept local (ci.targeted.mention-local): $mention_local"
 if [ -n "$tck" ]; then
-  echo "Effective POM with -Ptck (ci.tck.modules: $tck): what the TCK uses counts too"
+  echo "Effective POM with -Ptck (ci.tck.projects: $tck): what the TCK uses counts too"
   effective_pom "$DIR/effective-pom-tck.xml" -Ptck || { show_log "$DIR/effective-pom-tck.xml.log"; fallback "Maven error in the -Ptck effective POM"; }
   analysis="$DIR/effective-pom-tck.xml"
 fi

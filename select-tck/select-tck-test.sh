@@ -92,6 +92,31 @@ rm -rf "$ROOT/tests/tck-jwt/src/test/resources"
 run 'ext-knock/src/main/java/A.java' >/dev/null
 check "the summary names the skipped runner" "yes" "$(grep -q 'tests/tck-jwt' "$TMP/summary.md" && echo yes || echo no)"
 
+# tck-projects.py: the runners a root pom declares, ci.tck.projects, else the old ci.tck.modules
+# (Vidocq/vidocq#764), with a warning on stderr whenever the old name is there.
+TP="$HERE/tck-projects.py"
+tck_pom() { # tck_pom <properties xml> -> a root pom in $TMP/tp/pom.xml
+  mkdir -p "$TMP/tp"
+  printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><properties>%s</properties></project>\n' "$1" > "$TMP/tp/pom.xml"
+}
+projects() { python3 "$TP" "$TMP/tp/pom.xml" 2>"$TMP/tp/warn.txt"; }
+warned() { grep -c 'ci.tck.modules' "$TMP/tp/warn.txt"; }
+tck_pom '<ci.tck.projects>a/r1,
+  a/r2</ci.tck.projects>'
+check "tck-projects: the new name ci.tck.projects, whitespace folded" "a/r1, a/r2" "$(projects)"
+check "tck-projects: the new name alone warns nothing" "0" "$(warned)"
+tck_pom '<ci.tck.modules>a/r1,a/r2</ci.tck.modules>'
+check "tck-projects: the old name ci.tck.modules is still read" "a/r1,a/r2" "$(projects)"
+check "tck-projects: ... with a warning naming the new one" "1" "$(grep -c 'ci.tck.modules.*ci.tck.projects' "$TMP/tp/warn.txt")"
+tck_pom '<ci.tck.modules>old/r</ci.tck.modules><ci.tck.projects>new/r</ci.tck.projects>'
+check "tck-projects: both set, the new name wins" "new/r" "$(projects)"
+check "tck-projects: ... and the old one is reported as ignored" "1" "$(grep -c 'ci.tck.modules.*ignored' "$TMP/tp/warn.txt")"
+tck_pom '<other>x</other>'
+check "tck-projects: neither set, nothing" "|0" "$(projects; echo "|$?")"
+echo 'not xml' > "$TMP/tp/pom.xml"
+check "tck-projects: an unreadable pom fails" "1" "$(projects >/dev/null; echo $?)"
+check "the action reads the runners through tck-projects.py" "1" "$(grep -c 'python3 "$ACTION_PATH/tck-projects.py" pom.xml' "$HERE/action.yml")"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed"
   exit 1

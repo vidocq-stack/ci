@@ -18,7 +18,7 @@ ignored; inside a module directory it belongs to that module (it may be packaged
 With --build-effective-pom, the analysis model (--effective-pom) may add profiles such as -Ptck:
 the references of both models are combined (what -Ptck uses counts, and so does an
 activeByDefault profile that -Ptck turns off), and only the modules of the build's own reactor
-are ever put in the skip list. --keep-modules (ci.tck.modules) are never skipped.
+are ever put in the skip list. --keep-modules (ci.tck.projects) are never skipped.
 
 --mention-local (the root pom's ci.targeted.mention-local): files whose mentions keep the tests of
 the module holding them, without its dependents (a generated catalog of names, for instance). A
@@ -158,7 +158,7 @@ def analyse(eff, repo, changed, build_eff=None, keep=(), mention_local=()):
         if not grew:
             break
     # Only modules the build itself runs (the default reactor) are ever edited.
-    # The declared TCK runners (ci.tck.modules) are never skipped either: their TCK must run even
+    # The declared TCK runners (ci.tck.projects) are never skipped either: their TCK must run even
     # if a later step forgot the restore.
     keep = {os.path.normpath(k) for k in keep}
     skip = sorted(rel[ga] for ga, m in mods.items()
@@ -179,7 +179,7 @@ def main(argv):
     ap.add_argument('--changed-files', required=True)
     ap.add_argument('--mention-local', default='', help='comma-separated repository-relative paths or '
                     'globs (ci.targeted.mention-local) whose mentions keep their module\'s tests only')
-    ap.add_argument('--keep-modules', default='', help='comma-separated module paths never skipped (ci.tck.modules)')
+    ap.add_argument('--keep-modules', default='', help='comma-separated module paths never skipped (ci.tck.projects)')
     ap.add_argument('--build-effective-pom', help='effective POM of the build itself (default '
                     'profiles), when --effective-pom adds profiles (-Ptck): only its modules are skipped')
     ap.add_argument('--report', required=True)

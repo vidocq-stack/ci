@@ -4,7 +4,7 @@ description: >
   `mvn install`. Before it, mode 'targeted': from the pull request's changed paths (computed with
   git against the merge base), keep the tests of the changed modules, of every reactor module
   depending on them and of the modules naming them in src/ (the -Ptck model counts too when the
-  repository declares ci.tck.modules), and turn off test execution (skipTests/skipITs/invoker.skip
+  repository declares ci.tck.projects, or its old name ci.tck.modules), and turn off test execution (skipTests/skipITs/invoker.skip
   written into the poms) in every other non-pom module: every module still compiles, packages
   and installs in the same install. Right after it, mode 'restore' with `if: always()`: every
   edited pom is put back byte for byte, or the step fails. Mode 'guard' fails while edits are

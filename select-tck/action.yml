@@ -1,6 +1,7 @@
 name: 'Select the TCK runners a pull request replays'
 description: >
-  PR-only, for a repository that declares several TCK runner modules in `ci.tck.modules`: keep
+  PR-only, for a repository that declares several TCK runner projects in `ci.tck.projects` (the old
+  name `ci.tck.modules` is still read, with a warning, select-tck/tck-projects.py): keep
   the runners that a changed module reaches (the module itself or any reactor module depending on
   it, -Ptck reactor, select-tck/select-tck.py), and replay all of them on any doubt (a change in
   the root module or outside every module, an unknown runner, any error). Never fails: a failure
@@ -45,15 +46,11 @@ runs:
           echo "::notice title=TCK runners::every declared runner replays ($1)"
           exit 0
         }
-        modules=$(python3 - <<'PY' 2>/dev/null
-        import xml.etree.ElementTree as ET
-        root = ET.parse("pom.xml").getroot()
-        ns = root.tag[1:].split("}", 1)[0] if root.tag.startswith("{") else ""
-        q = (lambda t: "{%s}%s" % (ns, t)) if ns else (lambda t: t)
-        node = root.find(q("properties") + "/" + q("ci.tck.modules"))
-        print((node.text or "").strip() if node is not None else "")
-        PY
-        ) || all "ci.tck.modules could not be read"
+        warn="${RUNNER_TEMP:-/tmp}/select-tck-property.txt"
+        # ci.tck.projects, else the old name ci.tck.modules with a warning (Vidocq/vidocq#764).
+        modules=$(python3 "$ACTION_PATH/tck-projects.py" pom.xml 2>"$warn") \
+          || all "ci.tck.projects could not be read"
+        [ ! -s "$warn" ] || echo "::warning title=TCK runners::$(head -n 1 "$warn")"
         count=$(printf '%s' "$modules" | tr ',' '\n' | grep -c '[^[:space:]]' || true)
         [ "$count" -ge 2 ] || all "fewer than two runners declared: nothing to select"
         [ -s "$CHANGED_FILES" ] || all "no changed-file list"

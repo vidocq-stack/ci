@@ -30,7 +30,7 @@ check() {
 #   plugin-p (maven-plugin) names codegen in its MAIN code, u-app uses plugin-p as a build plugin ;
 #   t-helper names codegen in its test sources, t-user uses t-helper's test-jar, t-plain uses
 #   t-helper plainly ; exts/ is a pom parent of ext-x ; tck-runner is in the default reactor.
-# Profile tck (ci.tck.modules=tck-runner): tck-runner also depends on codegen, and tck-extra (a
+# Profile tck (ci.tck.projects=tck-runner): tck-runner also depends on codegen, and tck-extra (a
 # profile-only module) depends on core.
 ROOT="$TMP/rt"
 EFF="$TMP/eff.xml"
@@ -45,7 +45,7 @@ module() { # module <dir> <artifactId> <packaging> <parent|-> <deps> [plugins] [
   mkdir -p "$dir/src/main/java"
   [ "$4" != "-" ] && parent="<parent><groupId>$G</groupId><artifactId>$4</artifactId><version>1</version></parent>"
   printf '<project><modelVersion>4.0.0</modelVersion>%s<groupId>%s</groupId><artifactId>%s</artifactId><version>1</version><packaging>%s</packaging>%s</project>\n' \
-    "$parent" "$G" "$2" "$3" "$([ "$1" = . ] && echo "<properties><ci.tck.modules>tck-runner</ci.tck.modules>${MENTION_LOCAL:+<ci.targeted.mention-local>$MENTION_LOCAL</ci.targeted.mention-local>}</properties>")" > "$dir/pom.xml"
+    "$parent" "$G" "$2" "$3" "$([ "$1" = . ] && echo "<properties>${TCK_PROPS-<ci.tck.projects>tck-runner</ci.tck.projects>}${MENTION_LOCAL:+<ci.targeted.mention-local>$MENTION_LOCAL</ci.targeted.mention-local>}</properties>")" > "$dir/pom.xml"
   local p='<project><modelVersion>4.0.0</modelVersion>%s<groupId>%s</groupId><artifactId>%s</artifactId><version>1</version><packaging>%s</packaging><dependencies>%s</dependencies><build><directory>%s/target</directory><plugins>%s</plugins></build></project>\n'
   [ "${8:-}" = yes ] || printf "$p" "$parent" "$G" "$2" "$3" "$5${9:-}" "$dir" "${6:-}" >> "$EFF.body"
   [ "${8:-}" = default ] || printf "$p" "$parent" "$G" "$2" "$3" "$5${7:-}" "$dir" "${6:-}" >> "$EFF_TCK.body"
@@ -134,7 +134,7 @@ check "default and -Ptck models combined: a default-profile dependency the -Ptck
 check "default and -Ptck models combined: a module only in the default model is analysed" "kept" "$(skipped abd-only)"
 
 analyse 'core/src/main/java/C.java' > /dev/null
-check "core change: everything depending on core and what names those; never a ci.tck.modules runner" \
+check "core change: everything depending on core and what names those; never a ci.tck.projects runner" \
   "abd abd-only agg-mention codegen exts/ext-x plugin-p t-helper t-plain t-user tooling-mentioner tooling-user u-app" "$(field skip)"
 
 analyse 'exts/pom.xml' > /dev/null
@@ -262,9 +262,29 @@ check "targeted: the unaffected non-pom modules of the default reactor are edite
 check "targeted: the outputs" "targeted|14" "$(out mode)|$(out skipped)"
 check "targeted: a notice" "1" "$(grep -c '^::notice title=Targeted producer tests::Vidocq/rt: targeted: tests skipped in 14 module(s) (still compiled)' "$TMP/run.out")"
 check "targeted: the summary lists the affected modules" "1" "$(grep -c '| `ext-knock` | owns ext-knock/src/main/java/A.java |' "$TMP/summary")"
-check "targeted: two effective POMs, the second with -Ptck (ci.tck.modules), never -DskipTests" "1|1|0" \
-  "$(grep -c '^rt -B -ntp org.apache.maven.plugins:maven-help-plugin:[0-9.]*:effective-pom -Doutput=' "$TMP/mvn-calls")|$(grep -c '^rt -B -ntp -Ptck org.apache.maven.plugins:maven-help-plugin:[0-9.]*:effective-pom' "$TMP/mvn-calls")|$(grep -c -- '-DskipTests' "$TMP/mvn-calls")"
+tck_effective_poms() { # the effective POM runs: default|-Ptck|-DskipTests
+  echo "$(grep -c '^rt -B -ntp org.apache.maven.plugins:maven-help-plugin:[0-9.]*:effective-pom -Doutput=' "$TMP/mvn-calls")|$(grep -c '^rt -B -ntp -Ptck org.apache.maven.plugins:maven-help-plugin:[0-9.]*:effective-pom' "$TMP/mvn-calls")|$(grep -c -- '-DskipTests' "$TMP/mvn-calls")"
+}
+old_name_warning() { grep -c '^::warning title=Targeted producer tests::.*ci.tck.modules' "$TMP/run.out"; }
+check "targeted: two effective POMs, the second with -Ptck (ci.tck.projects), never -DskipTests" "1|1|0" "$(tck_effective_poms)"
 check "targeted: later steps are told the poms are edited" "1" "$(grep -c '^TARGETED_PRODUCER_EDITS=' "$TMP/env-vars")"
+check "targeted: ci.tck.projects alone, no warning" "0" "$(old_name_warning)"
+
+# The old name ci.tck.modules is still read (Vidocq/vidocq#764), with a warning.
+TCK_PROPS='<ci.tck.modules>tck-runner</ci.tck.modules>' fixture; forge 'ext-knock/src/main/java/A.java'
+run > /dev/null
+check "old name ci.tck.modules: still a -Ptck effective POM" "1|1|0" "$(tck_effective_poms)"
+check "old name ci.tck.modules: its runner is never skipped" "kept" \
+  "$(python3 -c 'import json,sys; print("skip" if "tck-runner" in json.load(open(sys.argv[1]))["skip"] else "kept")' "$TMP/work/report.json")"
+check "old name ci.tck.modules: a warning" "1" "$(old_name_warning)"
+TCK_PROPS='<ci.tck.modules>nope</ci.tck.modules><ci.tck.projects>tck-runner</ci.tck.projects>' fixture; forge 'ext-knock/src/main/java/A.java'
+run > /dev/null
+check "both names: ci.tck.projects wins" "tck-runner" "$(sed -n 's/^Effective POM with -Ptck (ci.tck.projects: \(.*\)): .*/\1/p' "$TMP/run.out")"
+check "both names: a warning that ci.tck.modules is ignored" "1" "$(grep -c '^::warning title=Targeted producer tests::.*ci.tck.modules.*ignored' "$TMP/run.out")"
+TCK_PROPS='' fixture; forge 'ext-knock/src/main/java/A.java'
+run > /dev/null
+check "no TCK property: one effective POM, no -Ptck" "1|0|0" "$(tck_effective_poms)"
+fixture; forge 'ext-knock/src/main/java/A.java'
 
 MENTION_LOCAL=catalog-holder/src/main/resources/catalog.properties fixture; forge 'ext-knock/src/main/java/A.java'
 run > /dev/null
