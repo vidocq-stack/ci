@@ -102,10 +102,12 @@ runs:
         fi
         export SHORT_SHA="${SHA:0:7}"
         payload=$(node <<'JS'
+        // Text written by others (title, names, branch, commit message): Slack reads <...> as a link or a mention.
+        const esc = v => (v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const s = process.env.STATUS;
-        const repo = process.env.REPO, ref = process.env.REF, runUrl = process.env.RUN_URL;
-        const prNum = process.env.PR_NUM, prTitle = process.env.PR_TITLE;
-        const prAuthor = process.env.PR_AUTHOR, prUrl = process.env.PR_URL;
+        const repo = process.env.REPO, ref = esc(process.env.REF), runUrl = process.env.RUN_URL;
+        const prNum = process.env.PR_NUM, prTitle = esc(process.env.PR_TITLE);
+        const prAuthor = esc(process.env.PR_AUTHOR), prUrl = process.env.PR_URL;
         let text;
         switch (s) {
           case 'failure':
@@ -115,8 +117,8 @@ runs:
             text = `[ViBot]: 📬 *PR opened* on \`${repo}\`#${prNum} by *${prAuthor}*\n> ${prTitle}\n<${prUrl}|View PR>`;
             break;
           case 'pr-merged': {
-            const mergedBy = process.env.PR_MERGED_BY || prAuthor;
-            text = `[ViBot]: 🎉 *PR merged* into \`${repo}\`@${process.env.BASE_REF} (#${prNum}, author *${prAuthor}*, merged by *${mergedBy}*)\n> ${prTitle}\n<${prUrl}|View PR>`;
+            const mergedBy = esc(process.env.PR_MERGED_BY) || prAuthor;
+            text = `[ViBot]: 🎉 *PR merged* into \`${repo}\`@${esc(process.env.BASE_REF)} (#${prNum}, author *${prAuthor}*, merged by *${mergedBy}*)\n> ${prTitle}\n<${prUrl}|View PR>`;
             break;
           }
           case 'pr-validated':
@@ -138,8 +140,8 @@ runs:
           }
           default: { // success
             const v = process.env.VERSION ? ` (v${process.env.VERSION})` : '';
-            const subject = (process.env.COMMIT_MSG || '').split('\n')[0];
-            const author = process.env.COMMIT_AUTHOR ? ` by *${process.env.COMMIT_AUTHOR}*` : '';
+            const subject = esc(process.env.COMMIT_MSG).split('\n')[0];
+            const author = process.env.COMMIT_AUTHOR ? ` by *${esc(process.env.COMMIT_AUTHOR)}*` : '';
             const line = process.env.SHORT_SHA
               ? `\n> \`${process.env.SHORT_SHA}\`${author}${subject ? ` — _${subject}_` : ''}`
               : '';

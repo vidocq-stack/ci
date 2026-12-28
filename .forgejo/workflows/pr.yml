@@ -77,6 +77,7 @@ jobs:
           bash validated-tree/validated-tree-test.sh
           bash docs-only-changes/changes-test.sh
           bash bench-window/bench-window-test.sh
+          bash notify-slack/notify-slack-test.sh
           bash merge-bot/required-checks-test.sh
           bash merge-bot/checks-timeout-test.sh
           bash merge-bot/refusal-test.sh
