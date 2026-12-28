@@ -9,11 +9,11 @@ inputs:
     description: 'Sonatype Central Portal password / token'
     required: true
   gpg-private-key:
-    description: 'GPG private key (armored, ideally base64-encoded)'
-    required: true
+    description: 'GPG private key (armored, ideally base64-encoded). Needed for a RELEASE only: SNAPSHOTs are not signed'
+    default: ''
   gpg-passphrase:
-    description: 'GPG key passphrase'
-    required: true
+    description: 'GPG key passphrase, with gpg-private-key'
+    default: ''
   snapshot-repository-url:
     description: 'Maven repository the SNAPSHOTs go to when snapshot-username and snapshot-password are set'
     default: 'https://maven.vidocq.dev/snapshots'
@@ -140,7 +140,7 @@ runs:
       run: |
         set -euo pipefail
         if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
-          echo "❌ gpg-private-key is empty or missing" >&2; exit 1
+          echo "No gpg-private-key: only a SNAPSHOT can be deployed"; exit 0
         fi
         # The key may be stored base64-encoded (recommended, avoids mangled newlines)
         # or as raw ASCII-armored text. Try base64 decode first, otherwise import as-is.
@@ -193,6 +193,9 @@ runs:
               -DaltSnapshotDeploymentRepository="central-snapshots::https://central.sonatype.com/repository/maven-snapshots/"
           fi
         else
+          if ! gpg --list-secret-keys --with-colons | grep -q '^sec'; then
+            echo "❌ Version $VERSION is a release: gpg-private-key is required to sign it" >&2; exit 1
+          fi
           echo "Version $VERSION → publishing RELEASE via central-publishing-maven-plugin"
           mvn $MVN_ARGS -P"$RELEASE_PROFILE" deploy $SKIP_ARG -Dgpg.passphrase="$GPG_PASSPHRASE"
         fi
