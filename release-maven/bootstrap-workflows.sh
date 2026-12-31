@@ -242,7 +242,7 @@ PY
 }
 
 # Query Maven Central for the latest release version of a groupId.
-#   central_latest io.vidocq.vauban  → "0.1.1" (or empty on miss/timeout)
+#   central_latest io.vidocq.jakartaee.vauban  → "0.1.1" (or empty on miss/timeout)
 #
 # Strategy: parse maven-metadata.xml under repo1.maven.org for the conventional
 # <project>-parent artifact (every Vidocq sub-project carries one). We bypass
@@ -295,8 +295,8 @@ PY
 
 # Build a YAML-safe input key for a groupId.
 # io.vidocq            → vidocq_parent_release (always the parent POM)
-# io.vidocq.champollion → champollion_release
-# io.vidocq.vauban      → vauban_release
+# io.vidocq.jakartaee.champollion → champollion_release
+# io.vidocq.jakartaee.vauban      → vauban_release
 input_key() {
   local groupid="$1"
   if [[ "$groupid" == "io.vidocq" ]]; then

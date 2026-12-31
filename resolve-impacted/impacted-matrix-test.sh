@@ -22,18 +22,18 @@ check() {
 # vauban -> foy, ravel; ravel -> cyrano; foy + cyrano -> vidocq; chappe -> foy (not impacted).
 cat > "$TMP/inverted.json" <<'EOF'
 {"schema_version": 1, "generated_at": "2026-10-24T00:00:00Z", "artifacts": {
-  "io.vidocq.vauban:vauban-core": {"produced_by": "Vidocq/vauban",
+  "io.vidocq.jakartaee.vauban:vauban-core": {"produced_by": "Vidocq/vauban",
     "consumed_by": [{"repo": "Vidocq/foy", "scope": "compile"}, {"repo": "Vidocq/ravel", "scope": "compile"},
                     {"repo": "Vidocq/vidocq", "scope": "compile"}]},
-  "io.vidocq.vauban:vauban-api": {"produced_by": "Vidocq/vauban",
+  "io.vidocq.jakartaee.vauban:vauban-api": {"produced_by": "Vidocq/vauban",
     "consumed_by": [{"repo": "Vidocq/foy", "scope": "provided"}]},
-  "io.vidocq.ravel:ravel-core": {"produced_by": "Vidocq/ravel",
+  "io.vidocq.microprofile.ravel:ravel-core": {"produced_by": "Vidocq/ravel",
     "consumed_by": [{"repo": "Vidocq/cyrano", "scope": "compile"}, {"repo": "Vidocq/ravel", "scope": "test"}]},
-  "io.vidocq.cyrano:cyrano-core": {"produced_by": "Vidocq/cyrano",
+  "io.vidocq.microprofile.cyrano:cyrano-core": {"produced_by": "Vidocq/cyrano",
     "consumed_by": [{"repo": "Vidocq/vidocq", "scope": "compile"}]},
-  "io.vidocq.foy:foy-core": {"produced_by": "Vidocq/foy",
+  "io.vidocq.jakartaee.foy:foy-core": {"produced_by": "Vidocq/foy",
     "consumed_by": [{"repo": "Vidocq/vidocq", "scope": "compile"}]},
-  "io.vidocq.chappe:chappe-core": {"produced_by": "Vidocq/chappe",
+  "io.vidocq.transport.chappe:chappe-core": {"produced_by": "Vidocq/chappe",
     "consumed_by": [{"repo": "Vidocq/foy", "scope": "compile"}]}
 }}
 EOF

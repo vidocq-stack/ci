@@ -171,7 +171,7 @@ check "tests=full: byte for byte the commands of the default" "" "$(diff "$TMP/c
 check "tests=full: no effective POM" "0" "$(grep -c 'effective-pom' "$TMP/mvn-calls")"
 
 # Targeted, the analysis runs between versions:set and the install, which stays the same command.
-printf 'io.vidocq.vauban:vauban-core\n' > "$TMP/producer-artifacts.txt"
+printf 'io.vidocq.jakartaee.vauban:vauban-core\n' > "$TMP/producer-artifacts.txt"
 check "targeted: the build succeeds" "0" \
   "$(run CONSUMER=Vidocq/cyrano HEAD_REF= TESTS=targeted PRODUCER_ARTIFACTS="$TMP/producer-artifacts.txt")"
 check "targeted: the effective POM of the consumer runs after its versions:set, before its install" \

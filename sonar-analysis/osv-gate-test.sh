@@ -34,7 +34,7 @@ The following files have been resolved:
    org.junit.jupiter:junit-jupiter-api:jar:5.11.0:test -- module org.junit.jupiter.api
    org.example:shipped:jar:1.0:compile -- module org.example.shipped
    org.example:native:jar:linux-x86_64:2.0:test
-   io.vidocq:chappe-core:jar:0.6.0-SNAPSHOT:compile -- module io.vidocq.chappe
+   io.vidocq:chappe-core:jar:0.6.0-SNAPSHOT:compile -- module io.vidocq.transport.chappe
 
 The following plugins have been resolved:
    org.apache.maven.plugins:maven-surefire-plugin:maven-plugin:3.5.2

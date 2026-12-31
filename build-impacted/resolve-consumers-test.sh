@@ -22,8 +22,8 @@ check() {
 FIX="$TMP/fixtures"; BIN="$TMP/bin"; mkdir -p "$FIX" "$BIN"
 cat > "$FIX/data.json" <<'EOF'
 {"schema_version": 1, "repo": "Vidocq/vauban", "updated_at": "2026-10-24T10:00:00Z",
- "produces": [{"groupId": "io.vidocq.vauban", "artifactId": "vauban-core"},
-              {"groupId": "io.vidocq.vauban", "artifactId": "vauban-api"}]}
+ "produces": [{"groupId": "io.vidocq.jakartaee.vauban", "artifactId": "vauban-core"},
+              {"groupId": "io.vidocq.jakartaee.vauban", "artifactId": "vauban-api"}]}
 EOF
 graph() { printf '{"schema_version": 1, "generated_at": "%s", "artifacts": {}}' "$1" > "$FIX/inverted.json"; }
 # The resolver records its arguments and answers a fixed ordered matrix.
@@ -71,7 +71,7 @@ check "a fresh graph resolves" "0" "$(run)"
 check "consumers missing from the forge are dropped, the order is kept" \
   "Vidocq/foy Vidocq/vidocq" "$(tr '\n' ' ' < "$TMP/resolve/impacted.txt" | sed 's/ $//')"
 check "the resolver gets every produced artifact, ordered" \
-  "--graph $TMP/resolve/inverted.json --changed io.vidocq.vauban:vauban-api io.vidocq.vauban:vauban-core --format matrix --ordered" \
+  "--graph $TMP/resolve/inverted.json --changed io.vidocq.jakartaee.vauban:vauban-api io.vidocq.jakartaee.vauban:vauban-core --format matrix --ordered" \
   "$(cat "$TMP/resolver-args")"
 check "the graph is read from the graph repository's raw branch" "1" \
   "$(grep -c 'https://forge.example/Vidocq/dep-graph/raw/branch/main/graph/inverted.json' "$TMP/curl-calls")"

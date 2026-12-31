@@ -15,9 +15,9 @@ check() {
 
 cat > "$TMP/graph.json" <<'J'
 {"artifacts": {
-  "io.vidocq.vauban:vauban-core": {"produced_by": "Vidocq/vauban", "consumed_by": []},
-  "io.vidocq.chappe:chappe-core": {"produced_by": "Vidocq/chappe", "consumed_by": []},
-  "io.vidocq.foy:foy-core": {"produced_by": "Vidocq/foy", "consumed_by": []}}}
+  "io.vidocq.jakartaee.vauban:vauban-core": {"produced_by": "Vidocq/vauban", "consumed_by": []},
+  "io.vidocq.transport.chappe:chappe-core": {"produced_by": "Vidocq/chappe", "consumed_by": []},
+  "io.vidocq.jakartaee.foy:foy-core": {"produced_by": "Vidocq/foy", "consumed_by": []}}}
 J
 echo '{"vauban": "0.4.0", "chappe": "0.4.0", "foy": "0.3.0"}' > "$TMP/releases.json"
 echo '{"vauban": "0.5.0-SNAPSHOT", "chappe": "0.5.0-SNAPSHOT", "foy": "0.3.0-SNAPSHOT"}' > "$TMP/devs.json"

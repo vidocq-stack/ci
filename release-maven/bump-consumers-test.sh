@@ -35,11 +35,11 @@ git -C "$REMOTES/Vidocq/already.git" branch chore/bump-vauban-0.5.0
 
 cat > "$TMP/graph.json" <<'EOF'
 {"schema_version": 1, "artifacts": {
-  "io.vidocq.vauban:vauban-core": {"produced_by": "Vidocq/vauban", "consumed_by": [
+  "io.vidocq.jakartaee.vauban:vauban-core": {"produced_by": "Vidocq/vauban", "consumed_by": [
      {"repo": "Vidocq/foy"}, {"repo": "Vidocq/cassini"}, {"repo": "Vidocq/vauban"}, {"repo": "Vidocq/aligned"},
      {"repo": "Vidocq/nobrick"}, {"repo": "Vidocq/already"}, {"repo": "Vidocq/gone"}]},
-  "io.vidocq.vauban:vauban-api": {"produced_by": "Vidocq/vauban", "consumed_by": [{"repo": "Vidocq/foy"}]},
-  "io.vidocq.chappe:chappe-core": {"produced_by": "Vidocq/chappe", "consumed_by": [{"repo": "Vidocq/other"}]}
+  "io.vidocq.jakartaee.vauban:vauban-api": {"produced_by": "Vidocq/vauban", "consumed_by": [{"repo": "Vidocq/foy"}]},
+  "io.vidocq.transport.chappe:chappe-core": {"produced_by": "Vidocq/chappe", "consumed_by": [{"repo": "Vidocq/other"}]}
 }}
 EOF
 

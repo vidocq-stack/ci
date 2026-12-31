@@ -161,7 +161,7 @@ The action will fail-fast if an upstream isn't released yet. Suggested order:
 |---|---|---|
 | 0 | `vidocq-parent` | (none) |
 | 1 | `chappe`, `vauban`, `champollion`, `ravel` | `io.vidocq=…` |
-| 2a | `knock`, `heisenberg` | `io.vidocq.vauban=…`, `io.vidocq.ravel=…` |
+| 2a | `knock`, `heisenberg` | `io.vidocq.jakartaee.vauban=…`, `io.vidocq.microprofile.ravel=…` |
 | 2b | `foy`, `cassini`, `cervantes`, `dirac`, `humboldt`, `grimm` | their level-1 deps |
 | 3 | `cyrano`, `mansart` | their level-1 + level-2 deps |
 | 4 | `vidocq` | everything below |
